@@ -141,15 +141,11 @@ fn distance_forward(
     }
     let mut cur = from;
     for steps in 1..=70 {
-        match rules.forward_neighbor(cur, player) {
-            Some(next) => {
-                if next == to {
-                    return Some(steps);
-                }
-                cur = next;
-            }
-            None => return None,
+        let next = rules.forward_neighbor(cur, player)?;
+        if next == to {
+            return Some(steps);
         }
+        cur = next;
     }
     None
 }

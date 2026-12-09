@@ -770,15 +770,15 @@ mod tests {
         assert_eq!(g.spaces.len(), 88);
         // Tracks first, then StartAreas, then Safeties, then Homes — matches
         // the ordering of `spaces()`.
-        for i in 0..60 {
-            assert_eq!(g.spaces[i].id, track_id(i as u32));
-            assert!(matches!(g.spaces[i].kind, Space::Track(_)));
+        for (i, space) in g.spaces[..60].iter().enumerate() {
+            assert_eq!(space.id, track_id(i as u32));
+            assert!(matches!(space.kind, Space::Track(_)));
         }
         for p in 0..4 {
             assert!(matches!(g.spaces[60 + p].kind, Space::StartArea(_)));
         }
-        for i in 64..84 {
-            assert!(matches!(g.spaces[i].kind, Space::Safety(_, _)));
+        for space in &g.spaces[64..84] {
+            assert!(matches!(space.kind, Space::Safety(_, _)));
         }
         for p in 0..4 {
             assert!(matches!(g.spaces[84 + p].kind, Space::Home(_)));
