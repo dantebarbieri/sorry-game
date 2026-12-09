@@ -196,12 +196,17 @@ pub fn simulated_distance(
 /// exist (shouldn't happen — games require >= 2 players).
 pub fn leader(view: &StrategyView, rules: &dyn Rules, me: PlayerId) -> Option<PlayerId> {
     let mut best: Option<(PlayerId, u64)> = None;
-    for p_idx in 0..view.num_players {
+    for (p_idx, pawns) in view
+        .pawn_positions
+        .iter()
+        .enumerate()
+        .take(view.num_players)
+    {
         let p = PlayerId(p_idx as u8);
         if p == me {
             continue;
         }
-        let sum: u64 = view.pawn_positions[p_idx]
+        let sum: u64 = pawns
             .iter()
             .map(|s| distance_to_home(rules, *s, p) as u64)
             .sum();
