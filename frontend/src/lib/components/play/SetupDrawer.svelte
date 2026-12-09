@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { loadWasm, parseJsonOrThrow } from '$lib/wasm';
-	import type { PlaySetup, SeatKind, Ruleset } from '$lib/play/types';
-	import { PLAYER_NAMES } from '$lib/play/types';
-	import { useTheme } from '$lib/theme-context.svelte';
+	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
+	import type { PlaySetup, SeatKind, Ruleset } from '#lib/play/types.ts';
+	import { PLAYER_NAMES } from '#lib/play/types.ts';
+	import { useTheme } from '#lib/theme-context.svelte.ts';
 
 	interface StrategyDescription {
 		name: string;

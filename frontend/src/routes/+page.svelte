@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { PIECE_MODEL_ATTRIBUTION } from '$lib/board/assets';
+	import { PIECE_MODEL_ATTRIBUTION } from '#lib/board/assets.ts';
 
 	const ctas = [
 		{

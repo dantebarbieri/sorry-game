@@ -1,5 +1,5 @@
-import type { BoardGeometry, SpaceId } from '$lib/board/geometry';
-import type { GameStateView } from '$lib/board/state';
+import type { BoardGeometry, SpaceId } from '#lib/board/geometry.ts';
+import type { GameStateView } from '#lib/board/state.ts';
 
 /**
  * High-level reference to a space, resolved against a concrete

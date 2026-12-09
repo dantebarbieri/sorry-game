@@ -1,4 +1,4 @@
-import type { GameHistory } from '$lib/board/actions';
+import type { GameHistory } from '#lib/board/actions.ts';
 
 export interface SimConfig {
 	num_games: number;

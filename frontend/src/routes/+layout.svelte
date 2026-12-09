@@ -1,12 +1,12 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { page } from '$app/stores';
+	import { page } from '$app/state';
 	import {
 		createThemeStore,
 		provideTheme,
 		type ThemeMode,
 		type ThemeStore
-	} from '$lib/theme-context.svelte';
+	} from '#lib/theme-context.svelte.ts';
 
 	interface Props {
 		children: Snippet;
@@ -46,8 +46,8 @@
 			{#each navLinks as link (link.href)}
 				<a
 					href={link.href}
-					class:active={isActive(link.href, $page.url.pathname)}
-					aria-current={isActive(link.href, $page.url.pathname) ? 'page' : undefined}
+					class:active={isActive(link.href, page.url.pathname)}
+					aria-current={isActive(link.href, page.url.pathname) ? 'page' : undefined}
 				>
 					{link.label}
 				</a>

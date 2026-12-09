@@ -1,8 +1,8 @@
-import type { BoardGeometry, SpaceId } from '$lib/board/geometry';
-import type { PlayRecord, Move, BumpEvent, SlideEvent } from '$lib/board/actions';
-import type { CameraView } from '$lib/board/renderer';
+import type { BoardGeometry, SpaceId } from '#lib/board/geometry.ts';
+import type { PlayRecord, Move, BumpEvent, SlideEvent } from '#lib/board/actions.ts';
+import type { CameraView } from '#lib/board/renderer.ts';
 import { makeInitialState, resolveSpace, type InitialPawnPlacement, type SpaceRef } from './synthetic-state';
-import type { GameStateView } from '$lib/board/state';
+import type { GameStateView } from '#lib/board/state.ts';
 
 /** A single step in a card demo. The `move` is a high-level spec resolved
  *  to a concrete `PlayRecord` against the geometry at render time. */

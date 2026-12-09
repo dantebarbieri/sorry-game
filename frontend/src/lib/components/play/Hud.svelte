@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { cardLabel } from '$lib/board/cards';
-	import type { BoardSkin } from '$lib/board/skins';
-	import type { GameStateView } from '$lib/board/state';
-	import type { StepCommand } from '$lib/board/BoardCanvas.svelte';
-	import { PLAYER_NAMES, PLACEMENT_ORDINAL, type ViewerSeat } from '$lib/play/types';
-	import type { SplitLeg } from '$lib/board/actions';
+	import { cardLabel } from '#lib/board/cards.ts';
+	import type { BoardSkin } from '#lib/board/skins.ts';
+	import type { GameStateView } from '#lib/board/state.ts';
+	import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
+	import { PLAYER_NAMES, PLACEMENT_ORDINAL, type ViewerSeat } from '#lib/play/types.ts';
+	import type { SplitLeg } from '#lib/board/actions.ts';
 
 	interface Props {
 		skin: BoardSkin;

@@ -1,4 +1,4 @@
-import type { GameHistory } from '$lib/board/actions';
+import type { GameHistory } from '#lib/board/actions.ts';
 import type {
 	GameSummary,
 	ProgressStats,

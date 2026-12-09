@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import CardDemo from '$lib/components/rules/CardDemo.svelte';
-	import { loadWasm, parseJsonOrThrow } from '$lib/wasm';
+	import CardDemo from '#lib/components/rules/CardDemo.svelte';
+	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 	import {
 		DEMO_SETUP,
 		DEMO_ONE,
@@ -9,7 +9,7 @@
 		DEMO_SEVEN_SPLIT,
 		DEMO_ELEVEN_SWAP,
 		DEMO_SORRY
-	} from '$lib/rules/demo-specs';
+	} from '#lib/rules/demo-specs.ts';
 
 	interface StrategyDescription {
 		name: string;

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { cardLabel } from '$lib/board/cards';
-	import type { BoardSkin } from '$lib/board/skins';
-	import type { GameStateView } from '$lib/board/state';
-	import { PLAYER_NAMES, type ViewerSeat } from '$lib/play/types';
-	import type { SplitLeg } from '$lib/board/actions';
+	import { cardLabel } from '#lib/board/cards.ts';
+	import type { BoardSkin } from '#lib/board/skins.ts';
+	import type { GameStateView } from '#lib/board/state.ts';
+	import { PLAYER_NAMES, type ViewerSeat } from '#lib/play/types.ts';
+	import type { SplitLeg } from '#lib/board/actions.ts';
 
 	interface Props {
 		skin: BoardSkin;

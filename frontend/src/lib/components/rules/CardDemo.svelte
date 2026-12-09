@@ -3,13 +3,13 @@
 	import BoardCanvas, {
 		type CameraCommand,
 		type StepCommand
-	} from '$lib/board/BoardCanvas.svelte';
-	import type { BoardGeometry } from '$lib/board/geometry';
-	import type { GameStateView } from '$lib/board/state';
-	import { loadWasm, parseJsonOrThrow } from '$lib/wasm';
-	import type { DemoSpec } from '$lib/rules/demo-specs';
-	import { buildDemoStates } from '$lib/rules/demo-specs';
-	import { useTheme } from '$lib/theme-context.svelte';
+	} from '#lib/board/BoardCanvas.svelte';
+	import type { BoardGeometry } from '#lib/board/geometry.ts';
+	import type { GameStateView } from '#lib/board/state.ts';
+	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
+	import type { DemoSpec } from '#lib/rules/demo-specs.ts';
+	import { buildDemoStates } from '#lib/rules/demo-specs.ts';
+	import { useTheme } from '#lib/theme-context.svelte.ts';
 
 	interface Props {
 		spec: DemoSpec;
@@ -21,7 +21,7 @@
 
 	let geometry = $state<BoardGeometry | null>(null);
 	let states = $state<GameStateView[]>([]);
-	let resolvedBeats = $state<import('$lib/board/actions').PlayRecord[]>([]);
+	let resolvedBeats = $state<import('#lib/board/actions.ts').PlayRecord[]>([]);
 	let step = $state(0);
 	let lastStep = $state<StepCommand | undefined>(undefined);
 	let cameraCommand = $state<CameraCommand | undefined>(undefined);

@@ -1,5 +1,5 @@
 import { getContext, setContext } from 'svelte';
-import { LIGHT_SKIN, DARK_SKIN, type BoardSkin } from '$lib/board/skins';
+import { LIGHT_SKIN, DARK_SKIN, type BoardSkin } from '#lib/board/skins.ts';
 
 const THEME_KEY = Symbol('sorry:theme');
 const STORAGE_KEY = 'sorry:skin';

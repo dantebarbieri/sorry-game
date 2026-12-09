@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # Security-only: open-pull-requests-limit 0 disables routine version-bump
+  # PRs, while the groups batch each ecosystem's security fixes into one PR.
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      frontend-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      rust-security:
+        applies-to: security-updates
+        patterns:
+          - "*"

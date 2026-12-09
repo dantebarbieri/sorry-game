@@ -1,24 +1,24 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import type { CameraCommand } from '$lib/board/BoardCanvas.svelte';
-	import type { CameraView } from '$lib/board/renderer';
-	import { onlyPassIsLegal, passIsLegal } from '$lib/board/selection';
-	import type { ActionNeeded, SplitLeg } from '$lib/board/actions';
-	import { LocalController } from '$lib/play/local-controller.svelte';
-	import { OnlineController } from '$lib/play/online-controller.svelte';
+	import type { CameraCommand } from '#lib/board/BoardCanvas.svelte';
+	import type { CameraView } from '#lib/board/renderer.ts';
+	import { onlyPassIsLegal, passIsLegal } from '#lib/board/selection.ts';
+	import type { ActionNeeded, SplitLeg } from '#lib/board/actions.ts';
+	import { LocalController } from '#lib/play/local-controller.svelte.ts';
+	import { OnlineController } from '#lib/play/online-controller.svelte.ts';
 	import {
 		activeSeatSides,
 		type PlayController,
 		type ViewerSeat
-	} from '$lib/play/types';
-	import { edgeAzimuthForSide } from '$lib/play/seating';
-	import { useTheme } from '$lib/theme-context.svelte';
-	import LocalPreGame from '$lib/components/play/LocalPreGame.svelte';
-	import Hud from '$lib/components/play/Hud.svelte';
-	import PlayControls from '$lib/components/play/PlayControls.svelte';
-	import InteractiveBoard from '$lib/components/play/InteractiveBoard.svelte';
-	import OnlineLobby from '$lib/components/play/OnlineLobby.svelte';
-	import ActiveTurnCard from '$lib/components/play/ActiveTurnCard.svelte';
+	} from '#lib/play/types.ts';
+	import { edgeAzimuthForSide } from '#lib/play/seating.ts';
+	import { useTheme } from '#lib/theme-context.svelte.ts';
+	import LocalPreGame from '#lib/components/play/LocalPreGame.svelte';
+	import Hud from '#lib/components/play/Hud.svelte';
+	import PlayControls from '#lib/components/play/PlayControls.svelte';
+	import InteractiveBoard from '#lib/components/play/InteractiveBoard.svelte';
+	import OnlineLobby from '#lib/components/play/OnlineLobby.svelte';
+	import ActiveTurnCard from '#lib/components/play/ActiveTurnCard.svelte';
 
 	const theme = useTheme();
 	const local = new LocalController();

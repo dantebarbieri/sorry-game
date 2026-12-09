@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { CameraView } from '$lib/board/renderer';
+	import type { CameraView } from '#lib/board/renderer.ts';
 
 	interface Props {
 		canPass: boolean;

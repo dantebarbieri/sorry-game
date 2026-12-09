@@ -28,7 +28,7 @@ let cached: WasmApi | null = null;
 
 export async function loadWasm(): Promise<WasmApi> {
 	if (cached) return cached;
-	const mod = (await import('$lib/pkg/sorry_wasm.js')) as unknown as WasmApi;
+	const mod = (await import('#lib/pkg/sorry_wasm.js')) as unknown as WasmApi;
 	await mod.default();
 	cached = mod;
 	return mod;
