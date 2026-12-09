@@ -8,10 +8,10 @@
 		type CreateRoomResponse,
 		type JoinRoomResponse,
 		type SpectateRoomResponse
-	} from '$lib/play/rest-client';
-	import type { OnlineController, OnlineRole } from '$lib/play/online-controller.svelte';
-	import { PLAYER_NAMES } from '$lib/play/types';
-	import { useTheme } from '$lib/theme-context.svelte';
+	} from '#lib/play/rest-client.ts';
+	import type { OnlineController, OnlineRole } from '#lib/play/online-controller.svelte.ts';
+	import { PLAYER_NAMES } from '#lib/play/types.ts';
+	import { useTheme } from '#lib/theme-context.svelte.ts';
 
 	interface Props {
 		controller: OnlineController;

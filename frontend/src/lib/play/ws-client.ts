@@ -3,8 +3,8 @@
 // `sorry-server/src/messages.rs` exactly — if the server changes shapes,
 // TypeScript here is where it should fail first.
 
-import type { GameStateView } from '$lib/board/state';
-import type { PlayerAction } from '$lib/board/actions';
+import type { GameStateView } from '#lib/board/state.ts';
+import type { PlayerAction } from '#lib/board/actions.ts';
 
 export interface LobbyPlayer {
 	slot: number;

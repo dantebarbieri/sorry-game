@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { loadWasm, parseJsonOrThrow } from '$lib/wasm';
-	import { SimulatorClient } from '$lib/simulate/worker-client.svelte';
-	import type { SimConfig } from '$lib/simulate/types';
-	import StatsTable from '$lib/components/sim/StatsTable.svelte';
-	import GameList from '$lib/components/sim/GameList.svelte';
-	import ReplayDrawer from '$lib/components/sim/ReplayDrawer.svelte';
-	import { PLAYER_NAMES } from '$lib/play/types';
+	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
+	import { SimulatorClient } from '#lib/simulate/worker-client.svelte.ts';
+	import type { SimConfig } from '#lib/simulate/types.ts';
+	import StatsTable from '#lib/components/sim/StatsTable.svelte';
+	import GameList from '#lib/components/sim/GameList.svelte';
+	import ReplayDrawer from '#lib/components/sim/ReplayDrawer.svelte';
+	import { PLAYER_NAMES } from '#lib/play/types.ts';
 
 	interface StrategyDescription {
 		name: string;

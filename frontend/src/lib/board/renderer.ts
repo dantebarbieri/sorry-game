@@ -27,7 +27,7 @@ import {
 import { cardLabel } from './cards';
 import { loadPieceGeometry, makePiece } from './assets';
 import { ActiveCardAnim, type EdgeSeat } from './active-card';
-import { edgeAzimuthForSide, edgePosition } from '$lib/play/seating';
+import { edgeAzimuthForSide, edgePosition } from '#lib/play/seating.ts';
 
 const BOARD_SCALE = 2.0; // maps [-1, 1] to world [-2, 2]
 const PAWNS_PER_PLAYER = 4;

@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { LocalController } from '$lib/play/local-controller.svelte';
-	import { DEFAULT_SETUP, activeSeatSides, type PlaySetup, type ViewerSeat } from '$lib/play/types';
-	import { loadSetup, saveSetup } from '$lib/play/session';
-	import SetupDrawer from '$lib/components/play/SetupDrawer.svelte';
+	import type { LocalController } from '#lib/play/local-controller.svelte.ts';
+	import { DEFAULT_SETUP, activeSeatSides, type PlaySetup, type ViewerSeat } from '#lib/play/types.ts';
+	import { loadSetup, saveSetup } from '#lib/play/session.ts';
+	import SetupDrawer from '#lib/components/play/SetupDrawer.svelte';
 
 	interface Props {
 		controller: LocalController;

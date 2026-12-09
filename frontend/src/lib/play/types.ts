@@ -1,7 +1,7 @@
-import type { BoardGeometry } from '$lib/board/geometry';
-import type { GameStateView } from '$lib/board/state';
-import type { PlayerAction } from '$lib/board/actions';
-import type { StepCommand } from '$lib/board/BoardCanvas.svelte';
+import type { BoardGeometry } from '#lib/board/geometry.ts';
+import type { GameStateView } from '#lib/board/state.ts';
+import type { PlayerAction } from '#lib/board/actions.ts';
+import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
 
 export type Ruleset = 'Standard' | 'PlayOut';
 

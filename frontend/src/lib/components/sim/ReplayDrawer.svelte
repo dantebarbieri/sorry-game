@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import BoardCanvas, { type StepCommand } from '$lib/board/BoardCanvas.svelte';
-	import type { BoardGeometry } from '$lib/board/geometry';
-	import type { GameHistory } from '$lib/board/actions';
-	import { HistoryCursor, type PlayBeat } from '$lib/board/history-cursor';
-	import type { ReplayState } from '$lib/board/replay';
-	import { loadWasm, parseJsonOrThrow } from '$lib/wasm';
-	import { PLAYER_NAMES } from '$lib/play/types';
-	import { useTheme } from '$lib/theme-context.svelte';
+	import BoardCanvas, { type StepCommand } from '#lib/board/BoardCanvas.svelte';
+	import type { BoardGeometry } from '#lib/board/geometry.ts';
+	import type { GameHistory } from '#lib/board/actions.ts';
+	import { HistoryCursor, type PlayBeat } from '#lib/board/history-cursor.ts';
+	import type { ReplayState } from '#lib/board/replay.ts';
+	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
+	import { PLAYER_NAMES } from '#lib/play/types.ts';
+	import { useTheme } from '#lib/theme-context.svelte.ts';
 
 	interface Props {
 		history: GameHistory;

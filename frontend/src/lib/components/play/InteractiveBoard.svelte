@@ -3,17 +3,17 @@
 		type CameraCommand,
 		type HighlightState,
 		type StepCommand
-	} from '$lib/board/BoardCanvas.svelte';
-	import type { BoardGeometry, SpaceId } from '$lib/board/geometry';
-	import type { BoardSkin } from '$lib/board/skins';
-	import type { GameStateView } from '$lib/board/state';
-	import type { CameraView } from '$lib/board/renderer';
-	import type { PickHit } from '$lib/board/interaction';
+	} from '#lib/board/BoardCanvas.svelte';
+	import type { BoardGeometry, SpaceId } from '#lib/board/geometry.ts';
+	import type { BoardSkin } from '#lib/board/skins.ts';
+	import type { GameStateView } from '#lib/board/state.ts';
+	import type { CameraView } from '#lib/board/renderer.ts';
+	import type { PickHit } from '#lib/board/interaction.ts';
 	import type {
 		PlayerAction,
 		ActionNeeded,
 		SplitLeg
-	} from '$lib/board/actions';
+	} from '#lib/board/actions.ts';
 	import {
 		legalDestinationsForPawn,
 		legalSecondLegDestinations,
@@ -24,9 +24,9 @@
 		onlyPassIsLegal,
 		pickablePawns,
 		sortDestinationsByDistance
-	} from '$lib/board/selection';
-	import { describeAction } from '$lib/board/a11y';
-	import type { PlayController, ViewerSeat } from '$lib/play/types';
+	} from '#lib/board/selection.ts';
+	import { describeAction } from '#lib/board/a11y.ts';
+	import type { PlayController, ViewerSeat } from '#lib/play/types.ts';
 
 	interface Props {
 		controller: PlayController;

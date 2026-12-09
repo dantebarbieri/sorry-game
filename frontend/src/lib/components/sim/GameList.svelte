@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { GameSummary } from '$lib/simulate/types';
-	import { PLAYER_NAMES } from '$lib/play/types';
-	import { useTheme } from '$lib/theme-context.svelte';
+	import type { GameSummary } from '#lib/simulate/types.ts';
+	import { PLAYER_NAMES } from '#lib/play/types.ts';
+	import { useTheme } from '#lib/theme-context.svelte.ts';
 
 	interface Props {
 		games: GameSummary[];

@@ -1,8 +1,8 @@
-import type { BoardGeometry } from '$lib/board/geometry';
-import type { GameStateView } from '$lib/board/state';
-import type { StepCommand } from '$lib/board/BoardCanvas.svelte';
-import type { PlayerAction } from '$lib/board/actions';
-import { loadWasm, parseJsonOrThrow } from '$lib/wasm';
+import type { BoardGeometry } from '#lib/board/geometry.ts';
+import type { GameStateView } from '#lib/board/state.ts';
+import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
+import type { PlayerAction } from '#lib/board/actions.ts';
+import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 import type { PlayController, PlaySetup } from './types';
 import { DEFAULT_SETUP } from './types';
 import {
