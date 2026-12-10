@@ -5,7 +5,12 @@ use std::time::Duration;
 use axum::http::HeaderValue;
 use clap::Parser;
 
-use sorry_server::{AppStateInner, build_app, lobby::Lobby};
+use sorry_server::store::Store;
+use sorry_server::{AppStateInner, build_app, lobby::Lobby, resume};
+
+/// How long open connections get to drain after a shutdown signal before
+/// the process exits anyway.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Parser)]
 #[command(name = "sorry-server")]
@@ -21,6 +26,12 @@ struct Args {
     /// Also reads `SORRY_CORS_ORIGIN`.
     #[arg(long, env = "SORRY_CORS_ORIGIN", default_value = "http://localhost:5173")]
     cors_origin: String,
+
+    /// Directory for the durable game ledger (`game.db`). When set, games in
+    /// progress survive restarts and resume automatically. When unset, an
+    /// in-memory ledger is used. Also reads `STATE_DIR`.
+    #[arg(long, env = "STATE_DIR")]
+    state_dir: Option<std::path::PathBuf>,
 }
 
 #[tokio::main]
@@ -34,9 +45,23 @@ async fn main() {
 
     let args = Args::parse();
 
-    let app_state = Arc::new(AppStateInner {
-        lobby: Lobby::new(100),
-    });
+    let store = match args.state_dir.as_deref() {
+        Some(dir) if !dir.as_os_str().is_empty() => {
+            tracing::info!("Game ledger at {}", dir.join("game.db").display());
+            Store::open_dir(dir).expect("Failed to open game ledger")
+        }
+        _ => {
+            tracing::info!("STATE_DIR unset; games will not survive a restart");
+            Store::open_in_memory().expect("Failed to open in-memory ledger")
+        }
+    };
+
+    let app_state = Arc::new(AppStateInner::new(Lobby::with_store(100, Arc::new(store))));
+
+    let resumed = resume::resume_games(&app_state).await;
+    if resumed > 0 {
+        tracing::info!("Resumed {resumed} in-progress game(s)");
+    }
 
     let cleanup_state = app_state.clone();
     tokio::spawn(async move {
@@ -59,7 +84,7 @@ async fn main() {
         ),
     };
 
-    let app = build_app(app_state, cors_origin);
+    let app = build_app(app_state.clone(), cors_origin);
 
     let addr = format!("0.0.0.0:{}", args.port);
     tracing::info!("Starting sorry-server on {addr}");
@@ -68,10 +93,42 @@ async fn main() {
         .await
         .expect("Failed to bind");
 
+    let shutdown_state = app_state.clone();
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        tracing::info!("Shutdown requested; closing connections (games will resume on restart)");
+        let _ = shutdown_state.shutdown.send(true);
+        tokio::spawn(async {
+            tokio::time::sleep(SHUTDOWN_GRACE).await;
+            tracing::warn!("Connections still open after grace period; exiting");
+            std::process::exit(0);
+        });
+    })
     .await
     .expect("Server error");
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
 }

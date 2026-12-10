@@ -77,6 +77,10 @@ export interface TurnRecord {
 }
 
 export interface GameHistory {
+	/** Engine rules revision (absent ⇒ 1, pre-RNG-split). */
+	rules_rev?: number;
+	/** `split`: per-decision strategy RNG; `legacy`: shared RNG. */
+	rng_mode?: 'legacy' | 'split';
 	seed: number;
 	num_players: number;
 	strategy_names: string[];

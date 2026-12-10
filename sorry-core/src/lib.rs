@@ -22,6 +22,8 @@ pub mod geometry;
 pub mod history;
 pub mod interactive;
 pub mod moves;
+pub mod replay_bundle;
+pub mod rng;
 pub mod rules;
 pub mod simulator;
 pub mod strategies;
@@ -32,7 +34,12 @@ pub use card::{Card, standard_deck};
 pub use error::{Result, SorryError};
 pub use game::Game;
 pub use geometry::{BoardGeometry, PlayerLayout, SlideLayout, SpaceLayout};
-pub use history::{Action, GameHistory, TurnRecord};
+pub use history::{Action, GameHistory, RULES_REV, RngMode, TurnRecord};
+pub use rng::{strategy_rng, strategy_seed};
+pub use replay_bundle::{
+    REPLAY_FORMAT, ReplayBundle, ReplayHeader, ReplayMeta, ReplayOutcome, ReplaySeat, ReplayStep,
+    build_replay_bundle,
+};
 pub use interactive::{
     ActionNeeded, InteractiveGame, InteractiveGameState, PlayerAction, PlayerView,
 };

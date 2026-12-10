@@ -43,10 +43,17 @@ services:
       # Override to e.g. "*" or a specific origin for cross-host dev.
       SORRY_CORS_ORIGIN: ${SORRY_CORS_ORIGIN:-}
       RUST_LOG: ${RUST_LOG:-sorry_server=info,tower_http=info}
+    # Give the server time to close sockets with 1012 and flush the ledger.
+    stop_grace_period: 15s
+    volumes:
+      - sorry-data:/data
     networks:
       sorry:
         aliases:
           - backend
+
+volumes:
+  sorry-data:
 
 networks:
   sorry:

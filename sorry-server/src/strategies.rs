@@ -10,6 +10,7 @@ use sorry_core::{
 pub fn make_rules(name: &str) -> Result<Box<dyn Rules>, String> {
     match name {
         "Standard" | "" => Ok(Box::new(StandardRules::new())),
+        "PlayOut" => Ok(Box::new(StandardRules::new_play_out())),
         other => Err(format!("unknown rules variant: {other}")),
     }
 }
@@ -29,7 +30,7 @@ pub fn make_strategy(name: &str) -> Result<Box<dyn Strategy>, String> {
 }
 
 pub fn available_rules() -> Vec<String> {
-    vec!["Standard".to_string()]
+    vec!["Standard".to_string(), "PlayOut".to_string()]
 }
 
 pub fn available_strategies() -> Vec<String> {

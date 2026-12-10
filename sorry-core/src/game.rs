@@ -11,8 +11,9 @@ use crate::board::{BoardState, PlayerId};
 use crate::card::Card;
 use crate::engine::Engine;
 use crate::error::{Result, SorryError};
-use crate::history::{Action, GameHistory, TurnRecord};
+use crate::history::{Action, GameHistory, RULES_REV, RngMode, TurnRecord};
 use crate::moves::legal_moves;
+use crate::rng::strategy_rng;
 use crate::rules::Rules;
 use crate::strategy::{Strategy, StrategyView};
 
@@ -32,6 +33,9 @@ pub struct Game {
     /// slide, or Sorry). `None` until the first bump of the game.
     /// Surfaced to strategies via `StrategyView::last_bump_victim`.
     last_bump_victim: Option<PlayerId>,
+    /// Count of strategy decisions made so far (ChooseCard + PlayMove).
+    /// Keyed into `strategy_rng` so bot randomness never touches `rng`.
+    decisions: u64,
 }
 
 const DEFAULT_MAX_TURNS: usize = 5_000;
@@ -80,6 +84,8 @@ impl Game {
         let rules_name = rules.name().to_string();
 
         let history = GameHistory {
+            rules_rev: RULES_REV,
+            rng_mode: RngMode::Split,
             seed,
             num_players,
             strategy_names,
@@ -104,6 +110,7 @@ impl Game {
             over: false,
             max_turns: DEFAULT_MAX_TURNS,
             last_bump_victim: None,
+            decisions: 0,
         })
     }
 
@@ -156,10 +163,11 @@ impl Game {
             } else {
                 self.hands[self.current.0 as usize].push(card);
                 let view = self.view_for_current(None);
+                let mut srng = self.next_strategy_rng();
                 let idx = self.strategies[self.current.0 as usize].choose_card(
                     &view,
                     &*self.rules,
-                    &mut self.rng,
+                    &mut srng,
                 );
                 let idx = idx.min(self.hands[self.current.0 as usize].len() - 1);
                 let chosen = self.hands[self.current.0 as usize].remove(idx);
@@ -173,12 +181,13 @@ impl Game {
             // Generate legal moves and let the strategy pick one.
             let legal = legal_moves(&*self.rules, &self.board, self.current, chosen);
             let view = self.view_for_current(Some(chosen));
+            let mut srng = self.next_strategy_rng();
             let chosen_move = self.strategies[self.current.0 as usize].choose_move(
                 &view,
                 &*self.rules,
                 chosen,
                 &legal,
-                &mut self.rng,
+                &mut srng,
             );
             if !legal.contains(&chosen_move) {
                 return Err(SorryError::InvalidMove(format!(
@@ -256,6 +265,12 @@ impl Game {
         if self.rules.game_over(&self.history.winners, n) {
             self.over = true;
         }
+    }
+
+    fn next_strategy_rng(&mut self) -> StdRng {
+        let rng = strategy_rng(self.history.seed, self.decisions, self.current.0);
+        self.decisions += 1;
+        rng
     }
 
     fn view_for_current(&self, drawn: Option<Card>) -> StrategyView {

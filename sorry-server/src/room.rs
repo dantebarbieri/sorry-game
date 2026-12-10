@@ -8,6 +8,7 @@ use sorry_core::{ActionNeeded, InteractiveGame, PlayerAction, PlayerId, PlayerVi
 
 use crate::messages::{LobbyPlayer, LobbySpectator, PlayerSlotType, RoomLobbyState, ServerMessage};
 use crate::session::SessionToken;
+use crate::store::{self, ActionRecord, FinishRecord, GameConfig, GameRoomRecord, SeatRecord, Store};
 use crate::strategies::{available_rules, available_strategies, make_rules, make_strategy};
 
 const LOBBY_IDLE_TIMEOUT_SECS: u64 = 30 * 60;
@@ -73,6 +74,19 @@ pub struct Room {
     pub last_winners: Vec<usize>,
     pub turn_timer_secs: Option<u64>,
     pub turn_start: Option<Instant>,
+    /// Durable ledger (§8.5). `None` only in unit tests that build rooms
+    /// directly.
+    pub store: Option<Arc<Store>>,
+    /// Ledger key of the current (or last) game; assigned at `start_game`.
+    pub local_ref: Option<String>,
+    pub seed: u64,
+    /// Every action applied to `game`, in order — replaying these from
+    /// `seed` reproduces `game` exactly.
+    pub action_log: Vec<PlayerAction>,
+    /// Strategy names the game was created with ("Human" or bot name).
+    pub game_strategy_names: Vec<String>,
+    /// Ledger key of the most recent finished game, for the replay link.
+    pub last_replay_ref: Option<String>,
 }
 
 pub type SharedRoom = Arc<Mutex<Room>>;
@@ -113,6 +127,12 @@ impl Room {
             last_winners: Vec::new(),
             turn_timer_secs: Some(DEFAULT_TURN_TIMER_SECS),
             turn_start: None,
+            store: None,
+            local_ref: None,
+            seed: 0,
+            action_log: Vec::new(),
+            game_strategy_names: Vec::new(),
+            last_replay_ref: None,
         }
     }
 
@@ -383,15 +403,156 @@ impl Room {
             .collect();
         let seed: u64 = rand::rng().random();
 
-        let game = InteractiveGame::new_with_strategy_names(rules, strategy_names, seed)
+        let game = InteractiveGame::new_with_strategy_names(rules, strategy_names.clone(), seed)
             .map_err(|e| e.to_string())?;
 
+        let local_ref = uuid::Uuid::new_v4().to_string();
+        if let Some(store) = &self.store {
+            let rec = GameRoomRecord {
+                local_ref: local_ref.clone(),
+                room_code: self.code.clone(),
+                seats: self.seat_records(),
+                config: self.game_config(seed, &strategy_names),
+                rules_rev: sorry_core::RULES_REV,
+                engine_build: store::engine_build(),
+            };
+            store
+                .create_game(&rec)
+                .map_err(|e| format!("Could not record game: {e}"))?;
+        }
+
         self.game = Some(game);
+        self.seed = seed;
+        self.local_ref = Some(local_ref);
+        self.action_log.clear();
+        self.game_strategy_names = strategy_names;
         self.phase = RoomPhase::InGame;
         self.last_winners.clear();
         self.touch();
         self.reset_turn_start();
         Ok(())
+    }
+
+    fn seat_records(&self) -> Vec<SeatRecord> {
+        self.players
+            .iter()
+            .map(|p| SeatRecord {
+                name: p.name.clone(),
+                kind: match &p.slot_type {
+                    PlayerSlotType::Human => "Human".to_string(),
+                    PlayerSlotType::Bot { .. } => "Bot".to_string(),
+                    PlayerSlotType::Empty => "Empty".to_string(),
+                },
+                bot_strategy: match &p.slot_type {
+                    PlayerSlotType::Bot { strategy } => Some(strategy.clone()),
+                    _ => None,
+                },
+                session_token: p.session_token.as_ref().map(|t| t.to_string()),
+            })
+            .collect()
+    }
+
+    fn game_config(&self, seed: u64, strategy_names: &[String]) -> GameConfig {
+        GameConfig {
+            seed,
+            rules: self.rules_name.clone(),
+            num_players: self.num_players,
+            creator: self.creator,
+            turn_timer_secs: self.turn_timer_secs,
+            strategy_names: strategy_names.to_vec(),
+        }
+    }
+
+    /// Apply `action` and durably record it before anyone is told about it.
+    /// If the ledger write fails the game is rolled back to its prior state
+    /// and the action is rejected.
+    fn commit_action(&mut self, actor: usize, action: PlayerAction) -> Result<(), String> {
+        let game = self.game.as_mut().ok_or("No active game")?;
+        game.apply_action(action.clone()).map_err(|e| e.to_string())?;
+        self.action_log.push(action.clone());
+
+        let (Some(store), Some(local_ref)) = (self.store.clone(), self.local_ref.clone()) else {
+            return Ok(());
+        };
+        if let Err(e) = self.persist_last_action(&store, &local_ref, actor, &action) {
+            tracing::error!(room = %self.code, %local_ref, "ledger write failed: {e}");
+            self.action_log.pop();
+            let rules = make_rules(&self.rules_name)?;
+            self.game = Some(
+                InteractiveGame::replay(
+                    rules,
+                    self.game_strategy_names.clone(),
+                    self.seed,
+                    &self.action_log,
+                )
+                .map_err(|e| e.to_string())?,
+            );
+            return Err("Server could not save the move; please retry".to_string());
+        }
+        Ok(())
+    }
+
+    fn persist_last_action(
+        &self,
+        store: &Store,
+        local_ref: &str,
+        actor: usize,
+        action: &PlayerAction,
+    ) -> Result<(), String> {
+        let game = self.game.as_ref().ok_or("No active game")?;
+        let rec = ActionRecord {
+            idx: (self.action_log.len() - 1) as u64,
+            actor_seat: actor,
+            action_json: serde_json::to_string(action).map_err(|e| e.to_string())?,
+            state_hash: game.state_hash(),
+        };
+        let config = self.game_config(self.seed, &self.game_strategy_names);
+        let bundle_json = if matches!(game.action_needed(), ActionNeeded::GameOver { .. }) {
+            Some(self.build_bundle_json()?)
+        } else {
+            None
+        };
+        let finish = bundle_json.as_deref().map(|b| FinishRecord {
+            replay_format: sorry_core::REPLAY_FORMAT,
+            rules_rev: sorry_core::RULES_REV,
+            bundle_json: b,
+        });
+        store
+            .append_action(local_ref, &rec, &config, finish)
+            .map_err(|e| e.to_string())
+    }
+
+    fn build_bundle_json(&self) -> Result<Vec<u8>, String> {
+        let rules = make_rules(&self.rules_name)?;
+        let meta = sorry_core::ReplayMeta {
+            variant: None,
+            engine_build: store::engine_build(),
+            config: serde_json::json!({
+                "rules": self.rules_name,
+                "num_players": self.num_players,
+                "turn_timer_secs": self.turn_timer_secs,
+            }),
+            seats: self
+                .players
+                .iter()
+                .map(|p| {
+                    let bot = match &p.slot_type {
+                        PlayerSlotType::Bot { strategy } => Some(strategy.clone()),
+                        _ => None,
+                    };
+                    (p.name.clone(), None, bot)
+                })
+                .collect(),
+        };
+        let bundle = sorry_core::build_replay_bundle(
+            rules,
+            self.game_strategy_names.clone(),
+            self.seed,
+            &self.action_log,
+            meta,
+        )
+        .map_err(|e| e.to_string())?;
+        serde_json::to_vec(&bundle).map_err(|e| e.to_string())
     }
 
     pub fn play_again(&mut self) -> Result<(), String> {
@@ -440,7 +601,7 @@ impl Room {
         action: PlayerAction,
     ) -> Result<(), String> {
         {
-            let game = self.game.as_mut().ok_or("No active game")?;
+            let game = self.game.as_ref().ok_or("No active game")?;
             match game.action_needed() {
                 ActionNeeded::GameOver { .. } => {
                     return Err("Game is over".to_string());
@@ -455,8 +616,8 @@ impl Room {
                     }
                 }
             }
-            game.apply_action(action).map_err(|e| e.to_string())?;
         }
+        self.commit_action(player_index, action)?;
         self.touch();
         self.check_game_over();
         self.reset_turn_start();
@@ -465,7 +626,7 @@ impl Room {
 
     pub fn apply_bot_action(&mut self) -> Result<(usize, PlayerAction), String> {
         let (current, action) = {
-            let game = self.game.as_mut().ok_or("No active game")?;
+            let game = self.game.as_ref().ok_or("No active game")?;
             let current = match game.action_needed() {
                 ActionNeeded::ChooseCard { player, .. }
                 | ActionNeeded::ChooseMove { player, .. } => player.0 as usize,
@@ -477,9 +638,9 @@ impl Room {
             };
             let strategy = make_strategy(&strategy_name)?;
             let action = game.get_bot_action(strategy.as_ref()).map_err(|e| e.to_string())?;
-            game.apply_action(action.clone()).map_err(|e| e.to_string())?;
             (current, action)
         };
+        self.commit_action(current, action.clone())?;
         self.touch();
         self.check_game_over();
         self.reset_turn_start();
@@ -493,6 +654,9 @@ impl Room {
             self.phase = RoomPhase::GameOver;
             self.last_winners = winners.iter().map(|p| p.0 as usize).collect();
             self.turn_start = None;
+            if self.store.is_some() {
+                self.last_replay_ref = self.local_ref.clone();
+            }
         }
     }
 
@@ -532,7 +696,7 @@ impl Room {
         }
 
         let (current, action) = {
-            let game = self.game.as_mut().ok_or("No active game")?;
+            let game = self.game.as_ref().ok_or("No active game")?;
             let current = match game.action_needed() {
                 ActionNeeded::ChooseCard { player, .. }
                 | ActionNeeded::ChooseMove { player, .. } => player.0 as usize,
@@ -541,9 +705,9 @@ impl Room {
             // Pull a random move from the RandomStrategy, same as skyjo.
             let strategy = sorry_core::RandomStrategy;
             let action = game.get_bot_action(&strategy).map_err(|e| e.to_string())?;
-            game.apply_action(action.clone()).map_err(|e| e.to_string())?;
             (current, action)
         };
+        self.commit_action(current, action.clone())?;
 
         self.touch();
         self.check_game_over();
@@ -601,6 +765,7 @@ impl Room {
             idle_timeout_secs,
             turn_timer_secs: self.turn_timer_secs,
             last_winners: self.last_winners.clone(),
+            last_replay_ref: self.last_replay_ref.clone(),
         }
     }
 
@@ -700,6 +865,15 @@ impl Room {
             };
             let _ = self.broadcast_tx.send((BroadcastTarget::AllSpectators, msg));
         }
+        self.broadcast_replay_ref_if_over();
+    }
+
+    /// After the final action, push lobby state so clients learn the
+    /// `last_replay_ref` without waiting for a return to the lobby.
+    fn broadcast_replay_ref_if_over(&self) {
+        if self.phase == RoomPhase::GameOver && self.last_replay_ref.is_some() {
+            self.broadcast_lobby_state();
+        }
     }
 
     pub fn broadcast_timeout_action(&self, player: usize, action: &PlayerAction) {
@@ -731,6 +905,7 @@ impl Room {
                 },
             ));
         }
+        self.broadcast_replay_ref_if_over();
     }
 
     // ─── Role changes (Lobby phase) ──────────────────────────────────

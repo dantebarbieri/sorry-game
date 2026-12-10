@@ -118,6 +118,10 @@ pub struct RoomLobbyState {
     pub idle_timeout_secs: Option<u64>,
     pub turn_timer_secs: Option<u64>,
     pub last_winners: Vec<usize>,
+    /// Ledger key of the last finished game; fetch its replay bundle from
+    /// `GET /api/replays/{ref}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_replay_ref: Option<String>,
 }
 
 // REST DTOs

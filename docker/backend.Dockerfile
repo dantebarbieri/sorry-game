@@ -28,7 +28,12 @@ COPY --from=build /usr/local/bin/sorry-server /usr/local/bin/sorry-server
 
 ENV SORRY_PORT=8080 \
     SORRY_CORS_ORIGIN="" \
+    STATE_DIR=/data \
     RUST_LOG="sorry_server=info,tower_http=info"
+
+# SQLite action ledger + finished-game replays. Mount a volume here so
+# in-progress games survive container restarts (nightly updates).
+VOLUME /data
 
 EXPOSE 8080
 

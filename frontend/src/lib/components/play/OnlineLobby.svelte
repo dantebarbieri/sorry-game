@@ -12,6 +12,7 @@
 	import type { OnlineController, OnlineRole } from '#lib/play/online-controller.svelte.ts';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
+	import OnlineReplayButton from './OnlineReplayButton.svelte';
 
 	interface Props {
 		controller: OnlineController;
@@ -303,6 +304,9 @@
 				{#if phase === 'post-game'}
 					<button class="primary" onclick={() => controller.newGame()}>Play again</button>
 					<button onclick={() => controller.returnToLobby()}>Back to lobby</button>
+				{/if}
+				{#if lobby.last_replay_ref}
+					<OnlineReplayButton replayRef={lobby.last_replay_ref} baseUrl={controller.baseUrl} />
 				{/if}
 				<button onclick={disconnect}>Leave</button>
 			</div>

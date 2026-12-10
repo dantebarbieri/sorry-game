@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures::stream::SplitSink;
 use futures::{SinkExt, StreamExt};
 use tokio::sync::broadcast;
@@ -65,9 +65,14 @@ pub async fn handle_player_ws(
     // switches filtering to AllSpectators and stops accepting seated-only
     // messages for the remainder of the connection.
     let mut became_spectator: Option<String> = None;
+    let mut shutdown_rx = state.shutdown.subscribe();
 
     loop {
         tokio::select! {
+            _ = shutdown_rx.changed() => {
+                send_restart_close(&mut ws_tx).await;
+                break;
+            }
             msg = ws_rx.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
@@ -249,9 +254,14 @@ pub async fn handle_spectator_ws(
 
         room_guard.broadcast_tx.subscribe()
     };
+    let mut shutdown_rx = state.shutdown.subscribe();
 
     loop {
         tokio::select! {
+            _ = shutdown_rx.changed() => {
+                send_restart_close(&mut ws_tx).await;
+                break;
+            }
             msg = ws_rx.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
@@ -666,6 +676,36 @@ async fn run_bot_turns(room: SharedRoom) {
             }
         }
     }
+}
+
+/// Kick off whatever drives the game forward from its current state: the
+/// bot loop on a bot's turn, otherwise the human turn timer.
+pub async fn drive_turn(room: SharedRoom) {
+    let bot_turn = {
+        let guard = room.lock().await;
+        if guard.phase != RoomPhase::InGame {
+            return;
+        }
+        guard.is_current_player_bot()
+    };
+    if bot_turn {
+        tokio::spawn(async move { run_bot_turns(room).await });
+    } else {
+        schedule_turn_timeout(room);
+    }
+}
+
+/// Close code 1012 ("service restart"): tells clients to reconnect promptly
+/// — their game will be waiting once the new process has resumed it.
+pub const CLOSE_SERVICE_RESTART: u16 = 1012;
+
+async fn send_restart_close(tx: &mut SplitSink<WebSocket, Message>) {
+    let _ = tx
+        .send(Message::Close(Some(CloseFrame {
+            code: CLOSE_SERVICE_RESTART,
+            reason: "server restarting".into(),
+        })))
+        .await;
 }
 
 async fn send_msg(tx: &mut SplitSink<WebSocket, Message>, msg: &ServerMessage) {

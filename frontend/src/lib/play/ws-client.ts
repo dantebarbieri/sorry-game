@@ -39,6 +39,8 @@ export interface RoomLobbyState {
 	idle_timeout_secs: number | null;
 	turn_timer_secs: number | null;
 	last_winners: number[];
+	/** Ledger ref of the last finished game; see `fetchReplayBundle`. */
+	last_replay_ref?: string;
 }
 
 /** Server-authoritative per-player view. Shape matches `PlayerView` in
@@ -95,6 +97,17 @@ export type ServerMessage =
 
 export type WsStatus = 'connecting' | 'open' | 'closed' | 'error';
 
+/** Server closes with 1012 when it restarts (e.g. a nightly update). The
+ *  game is persisted and resumes in the new process, so reconnect promptly
+ *  rather than backing off. */
+export const CLOSE_SERVICE_RESTART = 1012;
+
+/** Delay before reconnect attempt number `attempt + 1`. */
+export function reconnectDelayMs(closeCode: number, attempt: number): number {
+	if (closeCode === CLOSE_SERVICE_RESTART) return 750 + Math.floor(Math.random() * 500);
+	return Math.min(1000 * 2 ** Math.min(attempt + 1, 5), 30_000);
+}
+
 export interface WsClientOptions {
 	url: string;
 	onMessage: (msg: ServerMessage) => void;
@@ -140,13 +153,13 @@ export class RoomWsClient {
 			}
 		};
 		sock.onerror = () => this.#onStatus?.('error');
-		sock.onclose = () => {
+		sock.onclose = (ev) => {
 			this.#stopHeartbeat();
 			this.#sock = null;
 			this.#onStatus?.('closed');
 			if (!this.#disposed) {
-				this.#reconnectAttempt++;
-				const delay = Math.min(1000 * 2 ** Math.min(this.#reconnectAttempt, 5), 30_000);
+				const delay = reconnectDelayMs(ev.code, this.#reconnectAttempt);
+				if (ev.code !== CLOSE_SERVICE_RESTART) this.#reconnectAttempt++;
 				setTimeout(() => this.connect(), delay);
 			}
 		};
