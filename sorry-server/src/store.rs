@@ -607,6 +607,20 @@ impl Store {
         tx.commit()
     }
 
+    /// Stage ledger items for a match that has no game record (a queued
+    /// open that never started).
+    pub fn stage_ledger_only(&self, local_ref: &str, ledger: &[LedgerStage]) -> rusqlite::Result<()> {
+        let mut conn = self.conn();
+        if self.is_paused() {
+            return Err(paused_error());
+        }
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for stage in ledger {
+            stage_ledger(&tx, local_ref, stage)?;
+        }
+        tx.commit()
+    }
+
     /// The accounts-ledger entry for a game, if any is still pending.
     pub fn ledger_entry(&self, local_ref: &str) -> rusqlite::Result<Option<LedgerEntry>> {
         let mut conn = self.conn();

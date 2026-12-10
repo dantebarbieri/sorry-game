@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod admin;
 pub mod lobby;
 pub mod messages;
+pub mod queue;
 pub mod resume;
 pub mod room;
 pub mod session;
@@ -249,6 +250,9 @@ async fn meta(State(state): State<AppState>) -> Json<MetaResponse> {
         accounts: state.lobby.accounts.as_ref().map(|a| AccountsMeta {
             public_url: a.public_url.clone(),
             rated_pool: accounts::RATED_POOL.to_string(),
+            casual_pool: accounts::CASUAL_POOL.to_string(),
+            variant: accounts::LEDGER_RULES.to_string(),
+            rules_version: sorry_core::RULES_REV.to_string(),
         }),
     })
 }

@@ -159,6 +159,10 @@ pub struct RoomLobbyState {
     /// How the current/last game reports to accounts: "rated" or "casual".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger: Option<crate::store::LedgerMode>,
+    /// Matchmaking room (§10.2): "waiting" for reserved players, then
+    /// "starting" while accounts confirms the open. Absent for normal rooms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
 }
 
 // REST DTOs
@@ -223,6 +227,11 @@ pub struct AccountsMeta {
     pub public_url: String,
     /// Pool rated games report to.
     pub rated_pool: String,
+    /// Matchmaking pool for unrated games.
+    pub casual_pool: String,
+    /// Variant and rules revision a matchmaking request must name.
+    pub variant: String,
+    pub rules_version: String,
 }
 
 /// A room where the signed-in account holds a seat (`GET /api/me/rooms`).

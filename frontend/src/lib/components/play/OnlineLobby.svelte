@@ -22,11 +22,13 @@
 
 	interface Props {
 		controller: OnlineController;
+		/** Room from a `/rooms/{code}` link; joined once signed in. */
+		initialRoom?: string | null;
 		/** Emitted once we have a session and the WS is connected. */
 		onConnected: () => void;
 	}
 
-	const { controller, onConnected }: Props = $props();
+	const { controller, initialRoom = null, onConnected }: Props = $props();
 
 	const theme = useTheme();
 
@@ -72,6 +74,78 @@
 
 	const signedIn = $derived(account?.account ?? null);
 
+	// Matchmaking (design §10.2): queue with accounts, accept the proposal,
+	// then join the room the game server reserved for us.
+	type QueueState = 'idle' | 'searching' | 'proposed' | 'joining';
+	let queueState = $state<QueueState>('idle');
+	let pendingRoom = $state<string | null>(null);
+
+	$effect(() => {
+		const c = accounts.client;
+		if (!c) return;
+		return c.onEvent((event) => {
+			const data = (event.data ?? {}) as { request_id?: string; room_code?: string };
+			if (event.type === 'match_proposed' && queueState === 'searching' && data.request_id) {
+				queueState = 'proposed';
+				c.api(`/v1/matchmaking/requests/${encodeURIComponent(data.request_id)}/accept`, {
+					method: 'POST'
+				}).catch((e) => {
+					error = e instanceof Error ? e.message : String(e);
+					queueState = 'searching';
+				});
+			} else if (event.type === 'match_found' && data.room_code && queueState !== 'idle') {
+				queueState = 'joining';
+				pendingRoom = data.room_code;
+			} else if (event.type === 'match_expired' && queueState === 'proposed') {
+				// Someone didn't accept; accounts puts the rest back in the queue.
+				queueState = 'searching';
+			}
+		});
+	});
+
+	// Join a reserved room (matchmaking or a `/rooms/{code}` link) once signed in.
+	$effect(() => {
+		const code = pendingRoom;
+		if (!code || !signedIn || mode !== 'landing') return;
+		untrack(() => {
+			pendingRoom = null;
+			if (!playerName.trim()) playerName = signedIn.name;
+			void doJoin(code).finally(() => (queueState = 'idle'));
+		});
+	});
+
+	async function enqueue(rated: boolean) {
+		const c = accounts.client;
+		const info = accounts.info;
+		if (!c || !info) return;
+		error = null;
+		queueState = 'searching';
+		try {
+			await c.api('/v1/matchmaking/queue', {
+				method: 'POST',
+				body: JSON.stringify({
+					game: 'sorry',
+					variant: info.variant,
+					pool: rated ? info.rated_pool : info.casual_pool,
+					rated,
+					rules_version: info.rules_version
+				})
+			});
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+			queueState = 'idle';
+		}
+	}
+
+	async function leaveQueue() {
+		queueState = 'idle';
+		try {
+			await accounts.client?.api('/v1/matchmaking/queue', { method: 'DELETE' });
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		}
+	}
+
 	$effect(() => {
 		const name = signedIn?.name;
 		if (name) untrack(() => !playerName.trim() && (playerName = name));
@@ -99,6 +173,11 @@
 	onMount(async () => {
 		void probeAccounts(baseUrl);
 		const stored = loadSession();
+		if (initialRoom && stored?.code !== initialRoom) {
+			roomCode = initialRoom;
+			pendingRoom = initialRoom;
+			return;
+		}
 		if (stored) {
 			await controller.connect(
 				stored.baseUrl,
@@ -278,6 +357,8 @@
 	const phase = $derived(lobby?.phase ?? 'unknown');
 	const isSpectator = $derived(controller.role === 'spectator');
 	const mySeat = $derived(controller.role === 'player' ? controller.viewer : null);
+	// Matchmaking rooms are server-run: seats are reserved and the game starts itself.
+	const queued = $derived(!!lobby?.queue);
 </script>
 
 {#if mode !== 'connected'}
@@ -352,6 +433,37 @@
 			</fieldset>
 		</div>
 
+		{#if accounts.client && accounts.info && signedIn}
+			<fieldset>
+				<legend>Find a match</legend>
+				{#if queueState === 'idle'}
+					<p class="hint">4-player Play Out against other players, filled with bots.</p>
+					<div class="resume-row">
+						<button
+							class="primary"
+							onclick={() => enqueue(true)}
+							disabled={mode !== 'landing' || signedIn.kind !== 'full'}
+							title={signedIn.kind === 'full' ? '' : 'Rated play needs a full account'}
+						>
+							Rated
+						</button>
+						<button onclick={() => enqueue(false)} disabled={mode !== 'landing'}>Casual</button>
+					</div>
+				{:else}
+					<p class="hint">
+						{queueState === 'searching'
+							? 'Searching for players…'
+							: queueState === 'proposed'
+								? 'Match found — accepting…'
+								: 'Joining room…'}
+					</p>
+					{#if queueState !== 'joining'}
+						<button onclick={leaveQueue}>Cancel</button>
+					{/if}
+				{/if}
+			</fieldset>
+		{/if}
+
 		{#if resumable.length > 0}
 			<fieldset>
 				<legend>Your rooms</legend>
@@ -384,13 +496,18 @@
 				{/if}
 			</div>
 			<div class="lobby-actions">
+				{#if lobby.queue && phase === 'lobby'}
+					<span class="badge-casual" title="Seats are reserved; the game starts when everyone joins">
+						Matchmaking · {lobby.queue}
+					</span>
+				{/if}
 				{#if isSpectator}
 					<span class="badge-spec" title="You are spectating">Spectating</span>
 				{/if}
-				{#if isHost && phase === 'lobby'}
+				{#if isHost && !queued && phase === 'lobby'}
 					<button class="primary" onclick={() => controller.startGame()}>Start game</button>
 				{/if}
-				{#if !isSpectator && phase === 'lobby' && mySeat !== null}
+				{#if !isSpectator && !queued && phase === 'lobby' && mySeat !== null}
 					<button onclick={onBecomeSpectator}>Become spectator</button>
 				{/if}
 				{#if phase === 'post-game'}
@@ -404,7 +521,7 @@
 			</div>
 		</header>
 
-		{#if accounts.client && isHost && phase === 'lobby'}
+		{#if accounts.client && isHost && !queued && phase === 'lobby'}
 			<label class="rated-toggle">
 				<span>
 					<input
@@ -439,12 +556,12 @@
 							<em>Empty</em>
 						{/if}
 					</span>
-					{#if phase === 'lobby' && player.player_type.kind !== 'Human' && player.slot !== mySeat}
+					{#if phase === 'lobby' && !queued && player.player_type.kind !== 'Human' && player.slot !== mySeat}
 						<button class="take" onclick={() => onTakeSlot(player.slot)}>
 							Take this color
 						</button>
 					{/if}
-					{#if isHost && phase === 'lobby' && player.slot !== mySeat}
+					{#if isHost && !queued && phase === 'lobby' && player.slot !== mySeat}
 						<select
 							class="type-picker"
 							value={player.player_type.kind === 'Bot' ? `Bot:${player.player_type.strategy}` : player.player_type.kind}

@@ -20,6 +20,7 @@ clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4", version = "0.1.0" }
+game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4", version = "0.1.0" }
 
 [dev-dependencies]
 game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4", version = "0.1.0", features = ["dev-fake"] }

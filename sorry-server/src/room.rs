@@ -8,6 +8,7 @@ use sorry_core::{ActionNeeded, InteractiveGame, PlayerAction, PlayerId, PlayerVi
 use uuid::Uuid;
 
 use crate::accounts::{self, Accounts, SeatAccount};
+use crate::queue::QueuedStart;
 use crate::messages::{LobbyPlayer, LobbySpectator, PlayerSlotType, RoomLobbyState, ServerMessage};
 use crate::session::SessionToken;
 use crate::store::{
@@ -120,6 +121,10 @@ pub struct Room {
     pub forfeits: Vec<(usize, i64)>,
     /// Seats whose `Finished` outcome is already staged.
     pub finished_reported: Vec<usize>,
+    /// Last turn-snapshot revision sent to accounts.
+    pub turn_rev: u64,
+    /// Set for rooms created by accounts matchmaking (§10.2).
+    pub queue: Option<crate::queue::QueueInfo>,
 }
 
 pub type SharedRoom = Arc<Mutex<Room>>;
@@ -174,6 +179,8 @@ impl Room {
             started_at: None,
             forfeits: Vec::new(),
             finished_reported: Vec::new(),
+            turn_rev: 0,
+            queue: None,
         }
     }
 
@@ -362,7 +369,8 @@ impl Room {
     /// expire their sessions.
     pub fn auto_kick_disconnected(&mut self, timeout: Duration) -> Vec<(usize, Option<String>)> {
         // Don't reap mid-game; the game state would become inconsistent.
-        if self.phase != RoomPhase::Lobby {
+        // Matchmaking seats stay reserved until the join deadline.
+        if self.phase != RoomPhase::Lobby || self.queue.is_some() {
             return Vec::new();
         }
         let mut kicked = Vec::new();
@@ -423,6 +431,13 @@ impl Room {
     }
 
     pub fn start_game(&mut self) -> Result<(), String> {
+        self.start_game_with(None)
+    }
+
+    /// Start a game. `queued` carries a matchmaking open that accounts has
+    /// already acknowledged: its ledger entry exists, so no `Open` is staged
+    /// and the host-room eligibility rules don't apply.
+    pub fn start_game_with(&mut self, queued: Option<QueuedStart>) -> Result<(), String> {
         if self.phase != RoomPhase::Lobby {
             return Err("Game already started".to_string());
         }
@@ -442,11 +457,16 @@ impl Room {
                 PlayerSlotType::Empty => "Empty".to_string(),
             })
             .collect();
-        let seed: u64 = rand::rng().random();
+        let seed: u64 = match &queued {
+            Some(q) => q.seed,
+            None => rand::rng().random(),
+        };
 
         let ledger_seats: Vec<Option<SeatAccount>> =
             self.players.iter().map(|p| self.seat_account(p)).collect();
-        let ledger = if self.accounts.is_some() {
+        let ledger = if queued.is_some() {
+            None
+        } else if self.accounts.is_some() {
             accounts::ledger_mode(
                 self.rated,
                 &self.rules_name,
@@ -461,11 +481,16 @@ impl Room {
         let game = InteractiveGame::new_with_strategy_names(rules, strategy_names.clone(), seed)
             .map_err(|e| e.to_string())?;
 
-        let local_uuid = Uuid::new_v4();
+        let local_uuid = queued.as_ref().map_or_else(Uuid::new_v4, |q| q.local_ref);
         let local_ref = local_uuid.to_string();
         let prev_ledger = (self.ledger, self.started_at);
-        self.ledger = ledger.as_ref().map(|(m, _)| *m);
-        self.started_at = ledger.as_ref().map(|_| game_accounts::client::unix_now());
+        self.ledger = match &queued {
+            Some(q) => Some(q.mode),
+            None => ledger.as_ref().map(|(m, _)| *m),
+        };
+        self.started_at = self
+            .ledger
+            .map(|_| game_accounts::client::unix_now());
         self.forfeits.clear();
         self.finished_reported.clear();
         if let Some(store) = &self.store {
@@ -644,6 +669,27 @@ impl Room {
             ActionNeeded::GameOver { winners, .. } => {
                 let order: Vec<usize> = winners.iter().map(|p| p.0 as usize).collect();
                 let placements = accounts::placements(self.num_players, &order, &self.forfeits);
+                if mode == LedgerMode::Rated
+                    && let Some(seats) = self
+                        .players
+                        .iter()
+                        .map(|p| self.seat_account(p))
+                        .collect::<Option<Vec<_>>>()
+                    && let Err(e) = accounts::validate_rated_result(
+                        &seats,
+                        &self.finished_reported,
+                        &self.forfeits,
+                        &placements,
+                    )
+                {
+                    tracing::error!(room = %self.code, "rated result failed validation: {e}");
+                    stages.push(LedgerStage::Terminal(
+                        game_accounts::protocol::Terminal::Abandon {
+                            reason: game_accounts::protocol::AbandonReason::Unrecoverable,
+                        },
+                    ));
+                    return (stages, reported);
+                }
                 stages.push(LedgerStage::Terminal(accounts::result_terminal(
                     placements,
                     self.started_at.unwrap_or(now),
@@ -963,6 +1009,45 @@ impl Room {
             }
             _ => self.turn_start = None,
         }
+        self.send_turn_snapshot();
+    }
+
+    /// Report whose turn it is to accounts (§10.2 turn snapshots), so the
+    /// "your turn" indicators and presence stay current. Best effort; the
+    /// client resends the latest snapshot after a restart.
+    fn send_turn_snapshot(&mut self) {
+        let (Some(accounts), Some(_), Some(local_ref), Some(seat)) = (
+            self.accounts.clone(),
+            self.ledger,
+            self.local_ref.as_deref().and_then(|r| r.parse::<Uuid>().ok()),
+            self.current_player_index(),
+        ) else {
+            return;
+        };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        // Wall-clock revs stay monotonic across restarts, where the client
+        // would otherwise reject a reused rev with a different body.
+        self.turn_rev = (self.turn_rev + 1).max(now_ms);
+        let deadline = self
+            .turn_remaining()
+            .map(|left| game_accounts::client::unix_now() + left.as_secs() as i64);
+        let state = game_accounts::protocol::TurnState {
+            rev: self.turn_rev,
+            to_move: vec![seat as u16],
+            deadline,
+        };
+        let code = self.code.clone();
+        handle.spawn(async move {
+            if let Err(e) = accounts.client.turn(local_ref, state).await {
+                tracing::debug!(room = %code, "turn snapshot not sent: {e}");
+            }
+        });
     }
 
     pub fn turn_deadline_secs(&self) -> Option<u64> {
@@ -1102,6 +1187,7 @@ impl Room {
             last_replay_ref: self.last_replay_ref.clone(),
             rated: self.rated,
             ledger: self.ledger,
+            queue: self.queue.as_ref().map(|q| q.status.label().to_string()),
         }
     }
 

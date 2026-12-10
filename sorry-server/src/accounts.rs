@@ -90,6 +90,16 @@ impl Accounts {
             .copied()
     }
 
+    /// Strategy played by a bot account (reverse of [`Self::bot_account`]).
+    pub fn bot_strategy(&self, account_id: Uuid) -> Option<String> {
+        self.bots
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .find(|(_, id)| **id == account_id)
+            .map(|(s, _)| s.clone())
+    }
+
     pub fn verify(&self, token: &str) -> Result<Player, AuthError> {
         self.client.verify(token)
     }
@@ -251,6 +261,55 @@ pub fn ledger_forfeits(outcomes: &[SeatOutcome]) -> Vec<(usize, i64)> {
         .collect()
 }
 
+/// Check a rated result against the shared rules the accounts service
+/// ingests with (`game_ratings::results`), so a placement bug is caught
+/// here rather than parked as a rejected delivery. `locked` are seats whose
+/// `Finished` outcome was staged, in finish order (place = index + 1).
+pub fn validate_rated_result(
+    seats: &[SeatAccount],
+    locked: &[usize],
+    forfeits: &[(usize, i64)],
+    placements: &[Placement],
+) -> Result<(), String> {
+    use game_ratings::results as r;
+    let frozen: Vec<r::FrozenSeat> = seats
+        .iter()
+        .enumerate()
+        .map(|(i, s)| r::FrozenSeat {
+            seat: i as u16,
+            account_id: s.account_id.to_string(),
+            kind: match (s.bot, s.guest) {
+                (true, _) => r::AccountKind::Bot,
+                (false, true) => r::AccountKind::Guest,
+                (false, false) => r::AccountKind::Full,
+            },
+        })
+        .collect();
+    let outcomes: Vec<r::SeatOutcome> = locked
+        .iter()
+        .enumerate()
+        .map(|(i, seat)| r::SeatOutcome {
+            seat: *seat as u16,
+            outcome: r::SeatOutcomeKind::Finished { place: i + 1 },
+            at: 0,
+        })
+        .chain(forfeits.iter().map(|(seat, at)| r::SeatOutcome {
+            seat: *seat as u16,
+            outcome: r::SeatOutcomeKind::Disconnect,
+            at: *at,
+        }))
+        .collect();
+    let placements: Vec<r::Placement> = placements
+        .iter()
+        .map(|p| r::Placement {
+            seat: p.seat,
+            place: p.place as usize,
+        })
+        .collect();
+    r::validate_placements(r::Pool::SorryPlayOut, &frozen, &outcomes, &placements, false)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,5 +387,26 @@ mod tests {
         ];
         assert_eq!(ledger_mode(false, "PlayOut", &unbound, None), Ok(None));
         assert_eq!(ledger_mode(false, "Standard", &two_humans, None), Ok(None));
+    }
+
+    #[test]
+    fn rated_results_pass_the_shared_validator() {
+        let seats: Vec<SeatAccount> = [
+            seat(false, false),
+            seat(true, false),
+            seat(true, false),
+            seat(true, false),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let forfeits = [(3, 10), (2, 20)];
+        let ok = placements(4, &[0, 1, 2, 3], &forfeits);
+        assert!(validate_rated_result(&seats, &[0, 1], &forfeits, &ok).is_ok());
+        let ok = placements(4, &[2, 0], &[]);
+        assert!(validate_rated_result(&seats, &[2, 0], &[], &ok).is_ok());
+        // A locked finisher can't be re-placed.
+        let wrong = placements(4, &[0, 2], &[]);
+        assert!(validate_rated_result(&seats, &[2, 0], &[], &wrong).is_err());
     }
 }

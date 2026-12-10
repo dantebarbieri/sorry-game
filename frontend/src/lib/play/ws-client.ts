@@ -45,6 +45,8 @@ export interface RoomLobbyState {
 	rated?: boolean;
 	/** How the current/last game reports to accounts. */
 	ledger?: 'rated' | 'casual';
+	/** Matchmaking room status; seats are reserved and host controls locked. */
+	queue?: 'waiting' | 'starting' | 'playing';
 }
 
 /** Server-authoritative per-player view. Shape matches `PlayerView` in

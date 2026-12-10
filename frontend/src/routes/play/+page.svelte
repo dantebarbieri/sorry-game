@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { page } from '$app/state';
 	import type { CameraCommand } from '#lib/board/BoardCanvas.svelte';
 	import type { CameraView } from '#lib/board/renderer.ts';
 	import { onlyPassIsLegal, passIsLegal } from '#lib/board/selection.ts';
@@ -25,7 +26,9 @@
 	const local = new LocalController();
 	const online = new OnlineController();
 
-	let mode = $state<'local' | 'online'>('local');
+	// `/rooms/{code}` (a matchmaking link) lands here as `?room=CODE`.
+	const linkedRoom = page.url.searchParams.get('room');
+	let mode = $state<'local' | 'online'>(linkedRoom ? 'online' : 'local');
 	let viewer = $state<ViewerSeat>(0);
 	let autoStep = $state(true);
 	let autoPass = $state(true);
@@ -181,7 +184,7 @@
 	</div>
 
 	{#if mode === 'online' && !showBoard}
-		<OnlineLobby controller={online} onConnected={() => { /* lobby shown until phase leaves 'lobby' */ }} />
+		<OnlineLobby controller={online} initialRoom={linkedRoom} onConnected={() => { /* lobby shown until phase leaves 'lobby' */ }} />
 	{:else if !showBoard}
 		<!-- Local mode pre-game pane; the drawer lives in LocalPreGame and
 		     also handles the mid-game "new game" reopen. -->
