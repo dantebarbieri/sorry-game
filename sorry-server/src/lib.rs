@@ -5,8 +5,10 @@
 
 pub mod lobby;
 pub mod messages;
+pub mod resume;
 pub mod room;
 pub mod session;
+pub mod store;
 pub mod strategies;
 pub mod ws;
 
@@ -30,6 +32,17 @@ use messages::{
 
 pub struct AppStateInner {
     pub lobby: Lobby,
+    /// Flipped to `true` on SIGTERM/Ctrl-C; open sockets close with 1012.
+    pub shutdown: tokio::sync::watch::Sender<bool>,
+}
+
+impl AppStateInner {
+    pub fn new(lobby: Lobby) -> Self {
+        Self {
+            lobby,
+            shutdown: tokio::sync::watch::channel(false).0,
+        }
+    }
 }
 
 pub type AppState = Arc<AppStateInner>;
@@ -41,6 +54,7 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
         .route("/rooms/{code}/join", post(join_room))
         .route("/rooms/{code}/spectate", post(spectate_room))
         .route("/rooms/{code}/ws", get(ws_upgrade))
+        .route("/replays/{local_ref}", get(replay_bundle))
         .route("/meta", get(meta));
 
     let mut app = Router::new()
@@ -168,6 +182,24 @@ async fn ws_upgrade(
             }
         }
     }))
+}
+
+/// Replay bundle (§8.6) for a finished game. 404 while the game is still
+/// live or if the ref is unknown.
+async fn replay_bundle(
+    State(state): State<AppState>,
+    Path(local_ref): Path<String>,
+) -> Result<Response, (StatusCode, String)> {
+    let store = state.lobby.store.clone();
+    let bundle = tokio::task::spawn_blocking(move || store.replay_bundle(&local_ref))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or((StatusCode::NOT_FOUND, "Replay not found".to_string()))?;
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(bundle))
+        .expect("static response parts"))
 }
 
 async fn meta() -> Json<MetaResponse> {

@@ -8,6 +8,7 @@ use tokio::sync::Mutex;
 use crate::messages::{PlayerSlotType, ServerMessage};
 use crate::room::{BroadcastTarget, Room, RoomPhase, SharedRoom};
 use crate::session::SessionToken;
+use crate::store::{self, Store};
 
 const ROOM_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_LEN: usize = 6;
@@ -33,14 +34,24 @@ pub struct Lobby {
     pub rooms: DashMap<String, SharedRoom>,
     pub sessions: DashMap<String, SessionRef>,
     pub max_rooms: usize,
+    pub store: Arc<Store>,
 }
 
 impl Lobby {
+    /// Lobby backed by an in-memory ledger (nothing survives a restart).
     pub fn new(max_rooms: usize) -> Self {
+        Self::with_store(
+            max_rooms,
+            Arc::new(Store::open_in_memory().expect("in-memory sqlite")),
+        )
+    }
+
+    pub fn with_store(max_rooms: usize, store: Arc<Store>) -> Self {
         Self {
             rooms: DashMap::new(),
             sessions: DashMap::new(),
             max_rooms,
+            store,
         }
     }
 
@@ -76,6 +87,7 @@ impl Lobby {
 
         let mut room = Room::new(code.clone(), player_name, num_players, rules);
         room.players[player_index].session_token = Some(token.clone());
+        room.store = Some(self.store.clone());
 
         let shared = Arc::new(Mutex::new(room));
         self.rooms.insert(code.clone(), shared);
@@ -190,6 +202,12 @@ impl Lobby {
                     RoomPhase::InGame => all_disconnected && elapsed > disconnect_timeout,
                 };
                 if should_remove {
+                    if room.phase == RoomPhase::InGame
+                        && let Some(local_ref) = &room.local_ref
+                        && let Err(e) = self.store.set_status(local_ref, store::STATUS_ABANDONED)
+                    {
+                        tracing::warn!("Could not mark {local_ref} abandoned: {e}");
+                    }
                     for p in &room.players {
                         if let Some(token) = &p.session_token {
                             self.sessions.remove(token.as_str());

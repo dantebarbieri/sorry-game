@@ -14,9 +14,7 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::protocol::Message;
 
 async fn spawn_server() -> SocketAddr {
-    let app_state = Arc::new(AppStateInner {
-        lobby: Lobby::new(10),
-    });
+    let app_state = Arc::new(AppStateInner::new(Lobby::new(10)));
     let app = build_app(app_state, None);
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

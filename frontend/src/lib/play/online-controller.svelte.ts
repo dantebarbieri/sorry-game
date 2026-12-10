@@ -41,6 +41,12 @@ export class OnlineController implements PlayController {
 	#viewer = $state<number | null>(null);
 	#role = $state<OnlineRole>('player');
 	#setup = $state<PlaySetup>(DEFAULT_SETUP);
+	#baseUrl: string | null = null;
+
+	/** HTTP base of the connected server (for REST calls like replays). */
+	get baseUrl() {
+		return this.#baseUrl;
+	}
 
 	get geometry() {
 		return this.#geometry;
@@ -83,6 +89,7 @@ export class OnlineController implements PlayController {
 
 	async connect(baseUrl: string, code: string, token: string, viewer: number, role: OnlineRole = 'player') {
 		this.#role = role;
+		this.#baseUrl = baseUrl;
 		this.#viewer = role === 'spectator' ? null : viewer;
 		this.#status = 'connecting';
 		this.#error = null;

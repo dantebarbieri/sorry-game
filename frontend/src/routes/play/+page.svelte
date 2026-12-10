@@ -18,6 +18,7 @@
 	import PlayControls from '#lib/components/play/PlayControls.svelte';
 	import InteractiveBoard from '#lib/components/play/InteractiveBoard.svelte';
 	import OnlineLobby from '#lib/components/play/OnlineLobby.svelte';
+	import OnlineReplayButton from '#lib/components/play/OnlineReplayButton.svelte';
 	import ActiveTurnCard from '#lib/components/play/ActiveTurnCard.svelte';
 
 	const theme = useTheme();
@@ -171,6 +172,9 @@
 		>
 			Online
 		</button>
+		{#if mode === 'online' && online.gameOver && online.lobby?.last_replay_ref}
+			<OnlineReplayButton replayRef={online.lobby.last_replay_ref} baseUrl={online.baseUrl} />
+		{/if}
 	</div>
 
 	{#if mode === 'online' && !showBoard}

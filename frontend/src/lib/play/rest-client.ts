@@ -1,3 +1,5 @@
+import { parseReplayBundle, type ReplayBundle } from './replay-bundle.ts';
+
 export interface CreateRoomRequest {
 	player_name: string;
 	num_players: number;
@@ -100,6 +102,12 @@ export function roomInfo(code: string, base?: string) {
 
 export function meta(base?: string) {
 	return rpc<MetaResponse>('GET', '/api/meta', undefined, base);
+}
+
+/** Replay bundle for a finished online game (404 while it's still live). */
+export async function fetchReplayBundle(ref: string, base?: string): Promise<ReplayBundle> {
+	const raw = await rpc<unknown>('GET', `/api/replays/${encodeURIComponent(ref)}`, undefined, base);
+	return parseReplayBundle(raw);
 }
 
 /** Convert an HTTP base URL to the WebSocket URL for a room. */

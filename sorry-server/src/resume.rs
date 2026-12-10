@@ -1,0 +1,168 @@
+//! Resume in-progress games after a restart (accounts design §8.5).
+//!
+//! On startup every `active` game in the ledger is rebuilt by replaying its
+//! action log and checking each step's `state_hash`. Seats come back
+//! disconnected with their original session tokens, so clients' existing
+//! auto-reconnect lands them straight back in the game. Anything that does
+//! not replay cleanly is marked `unrecoverable` rather than guessed at.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use sorry_core::{InteractiveGame, PlayerAction, RULES_REV};
+use tokio::sync::Mutex;
+
+use crate::AppState;
+use crate::lobby::{Lobby, SessionRef};
+use crate::messages::PlayerSlotType;
+use crate::room::{Room, RoomPhase, SharedRoom};
+use crate::session::SessionToken;
+use crate::store::{self, GameRoomRecord};
+use crate::strategies::make_rules;
+
+/// Rebuild rooms for every resumable game. Returns the restored rooms so
+/// the caller can restart their turn drivers (see [`resume_games`]).
+pub fn restore_rooms(lobby: &Lobby) -> Vec<SharedRoom> {
+    let store = lobby.store.clone();
+    let records = match store.active_games() {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!("Could not read active games: {e}");
+            return Vec::new();
+        }
+    };
+    let mut restored = Vec::new();
+    for rec in records {
+        let rec = match rec {
+            Ok(r) => r,
+            Err((local_ref, e)) => {
+                mark_unrecoverable(lobby, &local_ref, &format!("corrupt row ({e})"));
+                continue;
+            }
+        };
+        if lobby.rooms.contains_key(&rec.room_code) {
+            mark_unrecoverable(lobby, &rec.local_ref, "room code already in use");
+            continue;
+        }
+        match rebuild_room(lobby, &rec) {
+            Ok(room) => {
+                for (slot, p) in room.players.iter().enumerate() {
+                    if let Some(token) = &p.session_token {
+                        lobby.sessions.insert(
+                            token.to_string(),
+                            SessionRef::Player {
+                                code: rec.room_code.clone(),
+                                slot,
+                            },
+                        );
+                    }
+                }
+                tracing::info!(
+                    room = %rec.room_code,
+                    local_ref = %rec.local_ref,
+                    actions = room.action_log.len(),
+                    "Resumed game"
+                );
+                let shared = Arc::new(Mutex::new(room));
+                lobby.rooms.insert(rec.room_code.clone(), shared.clone());
+                restored.push(shared);
+            }
+            Err(e) => mark_unrecoverable(lobby, &rec.local_ref, &e),
+        }
+    }
+    restored
+}
+
+/// Restore rooms and restart their bot loops / turn timers.
+pub async fn resume_games(state: &AppState) -> usize {
+    let rooms = restore_rooms(&state.lobby);
+    let n = rooms.len();
+    for room in rooms {
+        crate::ws::drive_turn(room).await;
+    }
+    n
+}
+
+fn mark_unrecoverable(lobby: &Lobby, local_ref: &str, why: &str) {
+    tracing::warn!(%local_ref, "Game not resumable: {why}");
+    if let Err(e) = lobby.store.set_status(local_ref, store::STATUS_UNRECOVERABLE) {
+        tracing::error!(%local_ref, "Could not mark unrecoverable: {e}");
+    }
+}
+
+fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
+    if rec.rules_rev != RULES_REV {
+        return Err(format!(
+            "rules_rev {} does not match engine {RULES_REV}",
+            rec.rules_rev
+        ));
+    }
+    let cfg = &rec.config;
+    if rec.seats.len() != cfg.num_players || cfg.strategy_names.len() != cfg.num_players {
+        return Err("seat count mismatch".to_string());
+    }
+
+    let records = lobby
+        .store
+        .actions(&rec.local_ref)
+        .map_err(|e| format!("reading actions: {e}"))?;
+    let mut game = InteractiveGame::new_with_strategy_names(
+        make_rules(&cfg.rules)?,
+        cfg.strategy_names.clone(),
+        cfg.seed,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut log: Vec<PlayerAction> = Vec::with_capacity(records.len());
+    for (i, r) in records.iter().enumerate() {
+        if r.idx != i as u64 {
+            return Err(format!("action log gap at {i} (found idx {})", r.idx));
+        }
+        let action: PlayerAction = serde_json::from_str(&r.action_json)
+            .map_err(|e| format!("action {i}: {e}"))?;
+        game.apply_action(action.clone())
+            .map_err(|e| format!("action {i} rejected on replay: {e}"))?;
+        if game.state_hash() != r.state_hash {
+            return Err(format!("state hash mismatch after action {i}"));
+        }
+        log.push(action);
+    }
+    if matches!(game.action_needed(), sorry_core::ActionNeeded::GameOver { .. }) {
+        return Err("log ends in a finished game but no replay was recorded".to_string());
+    }
+
+    let mut room = Room::new(
+        rec.room_code.clone(),
+        rec.seats[0].name.clone(),
+        cfg.num_players,
+        Some(cfg.rules.clone()),
+    );
+    let now = Instant::now();
+    for (slot, seat) in room.players.iter_mut().zip(&rec.seats) {
+        slot.name = seat.name.clone();
+        slot.slot_type = match seat.kind.as_str() {
+            "Human" => PlayerSlotType::Human,
+            "Bot" => PlayerSlotType::Bot {
+                strategy: seat
+                    .bot_strategy
+                    .clone()
+                    .ok_or("bot seat without strategy")?,
+            },
+            other => return Err(format!("unexpected seat kind {other}")),
+        };
+        slot.session_token = seat.session_token.clone().map(SessionToken::from);
+        slot.connected = false;
+        slot.disconnected_at = Some(now);
+    }
+    room.creator = cfg.creator.min(cfg.num_players.saturating_sub(1));
+    room.turn_timer_secs = cfg.turn_timer_secs;
+    room.store = Some(lobby.store.clone());
+    room.local_ref = Some(rec.local_ref.clone());
+    room.seed = cfg.seed;
+    room.action_log = log;
+    room.game_strategy_names = cfg.strategy_names.clone();
+    room.game = Some(game);
+    room.phase = RoomPhase::InGame;
+    room.touch();
+    room.reset_turn_start();
+    Ok(room)
+}

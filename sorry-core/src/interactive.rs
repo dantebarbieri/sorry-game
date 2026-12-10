@@ -17,8 +17,9 @@ use crate::board::{BoardState, PlayerId, SpaceId};
 use crate::card::Card;
 use crate::engine::Engine;
 use crate::error::{Result, SorryError};
-use crate::history::{Action, GameHistory, TurnRecord};
+use crate::history::{Action, GameHistory, RULES_REV, RngMode, TurnRecord};
 use crate::moves::{Move, legal_moves};
+use crate::rng::strategy_rng;
 use crate::rules::Rules;
 use crate::strategy::{Strategy, StrategyView};
 
@@ -140,6 +141,9 @@ pub struct InteractiveGame {
     current_turn: Option<TurnRecord>,
     /// Most recent player bumped to Start. Mirrors `Game::last_bump_victim`.
     last_bump_victim: Option<PlayerId>,
+    /// Number of `apply_action` calls that succeeded. Doubles as the
+    /// `decision_idx` fed to `strategy_rng`, matching `Game::decisions`.
+    decisions: u64,
 }
 
 impl InteractiveGame {
@@ -190,6 +194,8 @@ impl InteractiveGame {
         let rules_name = rules.name().to_string();
 
         let history = GameHistory {
+            rules_rev: RULES_REV,
+            rng_mode: RngMode::Split,
             seed,
             num_players,
             strategy_names,
@@ -217,9 +223,63 @@ impl InteractiveGame {
             },
             current_turn: None,
             last_bump_victim: None,
+            decisions: 0,
         };
         game.begin_turn_or_game_over()?;
         Ok(game)
+    }
+
+    /// Rebuild a game from its seed and the ordered list of actions that
+    /// were applied to it. Never consults a strategy: bot decisions are
+    /// replayed from the log exactly like human ones, which is sound
+    /// because strategies no longer touch the gameplay RNG
+    /// (`RngMode::Split`). Fails if any action is rejected.
+    pub fn replay(
+        rules: Box<dyn Rules>,
+        strategy_names: Vec<String>,
+        seed: u64,
+        actions: &[PlayerAction],
+    ) -> Result<Self> {
+        let mut game = Self::new_with_strategy_names(rules, strategy_names, seed)?;
+        for action in actions {
+            game.apply_action(action.clone())?;
+        }
+        Ok(game)
+    }
+
+    /// Number of actions successfully applied so far — the index the next
+    /// action will be logged under.
+    pub fn action_count(&self) -> u64 {
+        self.decisions
+    }
+
+    /// Stable fingerprint of the complete game state, including the hidden
+    /// deck order. Two games with equal hashes will evolve identically for
+    /// the same subsequent actions. Hex-encoded FNV-1a/64 over canonical
+    /// JSON — an integrity check, not a security primitive.
+    pub fn state_hash(&self) -> String {
+        #[derive(Serialize)]
+        struct Canon<'a> {
+            state: InteractiveGameState,
+            deck: &'a [Card],
+            turns: &'a [TurnRecord],
+            last_bump_victim: Option<PlayerId>,
+            decisions: u64,
+        }
+        let canon = Canon {
+            state: self.get_full_state(),
+            deck: &self.deck,
+            turns: &self.history.turns,
+            last_bump_victim: self.last_bump_victim,
+            decisions: self.decisions,
+        };
+        let bytes = serde_json::to_vec(&canon).expect("game state serializes");
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        format!("{h:016x}")
     }
 
     pub fn set_max_turns(&mut self, limit: usize) {
@@ -245,6 +305,12 @@ impl InteractiveGame {
     /// Validate and apply `action` against the currently pending
     /// `ActionNeeded`. Returns a reference to the new pending state.
     pub fn apply_action(&mut self, action: PlayerAction) -> Result<&ActionNeeded> {
+        self.apply_action_inner(action)?;
+        self.decisions += 1;
+        Ok(&self.action_needed)
+    }
+
+    fn apply_action_inner(&mut self, action: PlayerAction) -> Result<&ActionNeeded> {
         match (&self.action_needed, action) {
             (ActionNeeded::GameOver { .. }, _) => Err(SorryError::GameAlreadyOver),
 
@@ -329,13 +395,18 @@ impl InteractiveGame {
     /// Compute (but do NOT apply) a bot's response to the currently pending
     /// decision. The server/WASM layer typically broadcasts the "bot is
     /// about to act" state and then calls `apply_action` in a second step.
-    pub fn get_bot_action(&mut self, strategy: &dyn Strategy) -> Result<PlayerAction> {
+    ///
+    /// Deterministic for a given game state: the strategy receives a fresh
+    /// RNG derived from `(seed, action_count, seat)` and the gameplay RNG
+    /// is left untouched, so calling this has no side effects.
+    pub fn get_bot_action(&self, strategy: &dyn Strategy) -> Result<PlayerAction> {
         let needed = self.action_needed.clone();
         match needed {
             ActionNeeded::GameOver { .. } => Err(SorryError::GameAlreadyOver),
             ActionNeeded::ChooseCard { player, hand, .. } => {
                 let view = self.build_strategy_view(player, None);
-                let idx = strategy.choose_card(&view, &*self.rules, &mut self.rng);
+                let mut rng = strategy_rng(self.history.seed, self.decisions, player.0);
+                let idx = strategy.choose_card(&view, &*self.rules, &mut rng);
                 let idx = idx.min(hand.len().saturating_sub(1));
                 Ok(PlayerAction::ChooseCard { hand_index: idx })
             }
@@ -345,7 +416,8 @@ impl InteractiveGame {
                 legal_moves: legal,
             } => {
                 let view = self.build_strategy_view(player, Some(card));
-                let mv = strategy.choose_move(&view, &*self.rules, card, &legal, &mut self.rng);
+                let mut rng = strategy_rng(self.history.seed, self.decisions, player.0);
+                let mv = strategy.choose_move(&view, &*self.rules, card, &legal, &mut rng);
                 Ok(PlayerAction::PlayMove { mv })
             }
         }
