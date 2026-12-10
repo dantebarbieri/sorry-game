@@ -5,6 +5,8 @@ use std::time::Duration;
 use axum::http::HeaderValue;
 use clap::Parser;
 
+use game_accounts::client::unix_now;
+use sorry_server::accounts::Accounts;
 use sorry_server::store::Store;
 use sorry_server::{AppStateInner, build_app, lobby::Lobby, resume};
 
@@ -24,7 +26,11 @@ struct Args {
     /// string / "none" to disable CORS entirely (for same-origin deploys
     /// where nginx proxies the API under the same host as the frontend).
     /// Also reads `SORRY_CORS_ORIGIN`.
-    #[arg(long, env = "SORRY_CORS_ORIGIN", default_value = "http://localhost:5173")]
+    #[arg(
+        long,
+        env = "SORRY_CORS_ORIGIN",
+        default_value = "http://localhost:5173"
+    )]
     cors_origin: String,
 
     /// Directory for the durable game ledger (`game.db`). When set, games in
@@ -62,22 +68,59 @@ async fn main() {
         }
     };
 
-    let app_state = Arc::new(AppStateInner::new(Lobby::with_store(100, Arc::new(store))));
+    // Accounts open after the game store: both share `game.db` and the
+    // game's own tables must exist first.
+    let accounts = match Accounts::from_env().await {
+        Ok(Some(a)) => {
+            tracing::info!("Accounts enabled ({})", a.public_url);
+            Some(a)
+        }
+        Ok(None) => None,
+        Err(e) => panic!("Accounts configuration error: {e}"),
+    };
+
+    let lobby = Lobby::with_store(100, Arc::new(store)).with_accounts(accounts.clone());
+    let app_state = Arc::new(AppStateInner::new(lobby));
 
     let resumed = resume::resume_games(&app_state).await;
     if resumed > 0 {
         tracing::info!("Resumed {resumed} in-progress game(s)");
     }
 
+    // Background delivery only after recovery (crate contract), so any
+    // ledger entry whose game didn't come back is abandoned first.
+    let _accounts_tasks = match &accounts {
+        Some(a) => {
+            resume::recover_ledger(&app_state, a).await;
+            if let Err(e) = a.client.store().record_startup(unix_now()).await {
+                tracing::warn!("Could not record startup: {e}");
+            }
+            match a.client.refresh_bots().await {
+                Ok(_) => a.reload_bots().await,
+                Err(e) => tracing::warn!("Could not refresh bot accounts: {e}"),
+            }
+            let tasks = a.client.start();
+            let bots = a.clone();
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(60));
+                loop {
+                    interval.tick().await;
+                    bots.reload_bots().await;
+                }
+            });
+            Some(tasks)
+        }
+        None => None,
+    };
+
     let cleanup_state = app_state.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         loop {
             interval.tick().await;
-            cleanup_state.lobby.cleanup_stale_rooms(
-                Duration::from_secs(300),
-                Duration::from_secs(600),
-            );
+            cleanup_state
+                .lobby
+                .cleanup_stale_rooms(Duration::from_secs(300), Duration::from_secs(600));
         }
     });
 
@@ -123,6 +166,11 @@ async fn main() {
         shutdown_signal().await;
         tracing::info!("Shutdown requested; closing connections (games will resume on restart)");
         let _ = shutdown_state.shutdown.send(true);
+        if let Some(a) = &shutdown_state.lobby.accounts
+            && let Err(e) = a.client.store().record_shutdown(unix_now()).await
+        {
+            tracing::warn!("Could not record shutdown: {e}");
+        }
         tokio::spawn(async {
             tokio::time::sleep(SHUTDOWN_GRACE).await;
             tracing::warn!("Connections still open after grace period; exiting");

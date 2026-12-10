@@ -5,10 +5,15 @@ use rand::Rng;
 use tokio::sync::{Mutex, broadcast};
 
 use sorry_core::{ActionNeeded, InteractiveGame, PlayerAction, PlayerId, PlayerView};
+use uuid::Uuid;
 
+use crate::accounts::{self, Accounts, SeatAccount};
 use crate::messages::{LobbyPlayer, LobbySpectator, PlayerSlotType, RoomLobbyState, ServerMessage};
 use crate::session::SessionToken;
-use crate::store::{self, ActionRecord, FinishRecord, GameConfig, GameRoomRecord, SeatRecord, Store};
+use crate::store::{
+    self, ActionRecord, FinishRecord, GameConfig, GameRoomRecord, LedgerMode, LedgerStage,
+    SeatRecord, Store,
+};
 use crate::strategies::{available_rules, available_strategies, make_rules, make_strategy};
 
 const LOBBY_IDLE_TIMEOUT_SECS: u64 = 30 * 60;
@@ -42,6 +47,14 @@ pub struct PlayerSlot {
     pub session_token: Option<SessionToken>,
     pub connected: bool,
     pub disconnected_at: Option<Instant>,
+    /// Accounts identity of a signed-in human (accounts mode only).
+    pub account: Option<SlotAccount>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotAccount {
+    pub id: Uuid,
+    pub guest: bool,
 }
 
 impl PlayerSlot {
@@ -52,6 +65,7 @@ impl PlayerSlot {
             session_token: None,
             connected: false,
             disconnected_at: None,
+            account: None,
         }
     }
 }
@@ -62,6 +76,7 @@ pub struct Spectator {
     pub session_token: SessionToken,
     pub connected: bool,
     pub disconnected_at: Option<Instant>,
+    pub account: Option<SlotAccount>,
 }
 
 pub struct Room {
@@ -94,6 +109,17 @@ pub struct Room {
     pub game_strategy_names: Vec<String>,
     /// Ledger key of the most recent finished game, for the replay link.
     pub last_replay_ref: Option<String>,
+    /// Accounts integration; `None` keeps the anonymous behaviour.
+    pub accounts: Option<Arc<Accounts>>,
+    /// Host asked for a rated game (accounts mode only).
+    pub rated: bool,
+    /// How the current game reports to the accounts ledger.
+    pub ledger: Option<LedgerMode>,
+    pub started_at: Option<i64>,
+    /// `(seat, unix_at)` of seats that forfeited this game.
+    pub forfeits: Vec<(usize, i64)>,
+    /// Seats whose `Finished` outcome is already staged.
+    pub finished_reported: Vec<usize>,
 }
 
 pub type SharedRoom = Arc<Mutex<Room>>;
@@ -115,6 +141,7 @@ impl Room {
             session_token: None,
             connected: false,
             disconnected_at: None,
+            account: None,
         });
         for _ in 1..num_players {
             players.push(PlayerSlot::empty());
@@ -141,6 +168,12 @@ impl Room {
             action_log: Vec::new(),
             game_strategy_names: Vec::new(),
             last_replay_ref: None,
+            accounts: None,
+            rated: false,
+            ledger: None,
+            started_at: None,
+            forfeits: Vec::new(),
+            finished_reported: Vec::new(),
         }
     }
 
@@ -189,7 +222,9 @@ impl Room {
                 let strategy = &s[4..];
                 make_strategy(strategy)?;
                 if matches!(self.players[slot].slot_type, PlayerSlotType::Human) {
-                    return Err("Use KickPlayer to remove a human before assigning a bot".to_string());
+                    return Err(
+                        "Use KickPlayer to remove a human before assigning a bot".to_string()
+                    );
                 }
                 self.players[slot] = PlayerSlot {
                     name: format!("Bot ({strategy})"),
@@ -199,6 +234,7 @@ impl Room {
                     session_token: None,
                     connected: false,
                     disconnected_at: None,
+                    account: None,
                 };
             }
             _ => return Err(format!("Unknown player type: {player_type}")),
@@ -324,10 +360,7 @@ impl Room {
     /// Reclaim human slots whose occupant has been disconnected longer than
     /// `timeout`. Returns `(slot, session_token)` pairs so the lobby can
     /// expire their sessions.
-    pub fn auto_kick_disconnected(
-        &mut self,
-        timeout: Duration,
-    ) -> Vec<(usize, Option<String>)> {
+    pub fn auto_kick_disconnected(&mut self, timeout: Duration) -> Vec<(usize, Option<String>)> {
         // Don't reap mid-game; the game state would become inconsistent.
         if self.phase != RoomPhase::Lobby {
             return Vec::new();
@@ -341,7 +374,10 @@ impl Room {
                 && dc_at.elapsed() >= timeout
                 && matches!(self.players[i].slot_type, PlayerSlotType::Human)
             {
-                let token = self.players[i].session_token.as_ref().map(|t| t.to_string());
+                let token = self.players[i]
+                    .session_token
+                    .as_ref()
+                    .map(|t| t.to_string());
                 let _ = self.broadcast_tx.send((
                     BroadcastTarget::Player(i),
                     ServerMessage::Kicked {
@@ -361,10 +397,7 @@ impl Room {
     /// Reap spectators whose disconnect exceeds `timeout`. Returns the
     /// session tokens to expire. Safe to call in any phase (spectators can
     /// come and go freely).
-    pub fn auto_kick_disconnected_spectators(
-        &mut self,
-        timeout: Duration,
-    ) -> Vec<String> {
+    pub fn auto_kick_disconnected_spectators(&mut self, timeout: Duration) -> Vec<String> {
         let mut expired: Vec<(usize, String)> = Vec::new();
         for (i, s) in self.spectators.iter().enumerate() {
             if let Some(dc_at) = s.disconnected_at
@@ -411,26 +444,59 @@ impl Room {
             .collect();
         let seed: u64 = rand::rng().random();
 
+        let ledger_seats: Vec<Option<SeatAccount>> =
+            self.players.iter().map(|p| self.seat_account(p)).collect();
+        let ledger = if self.accounts.is_some() {
+            accounts::ledger_mode(
+                self.rated,
+                &self.rules_name,
+                &ledger_seats,
+                self.turn_timer_secs,
+            )?
+            .map(|m| (m, ledger_seats.into_iter().flatten().collect::<Vec<_>>()))
+        } else {
+            None
+        };
+
         let game = InteractiveGame::new_with_strategy_names(rules, strategy_names.clone(), seed)
             .map_err(|e| e.to_string())?;
 
-        let local_ref = uuid::Uuid::new_v4().to_string();
+        let local_uuid = Uuid::new_v4();
+        let local_ref = local_uuid.to_string();
+        let prev_ledger = (self.ledger, self.started_at);
+        self.ledger = ledger.as_ref().map(|(m, _)| *m);
+        self.started_at = ledger.as_ref().map(|_| game_accounts::client::unix_now());
+        self.forfeits.clear();
+        self.finished_reported.clear();
         if let Some(store) = &self.store {
+            let config = self.game_config(seed, &strategy_names);
+            let stages: Vec<LedgerStage> = match &ledger {
+                Some((mode, seats)) => vec![LedgerStage::Open(Box::new(accounts::open_match(
+                    local_uuid,
+                    *mode,
+                    &self.code,
+                    seats,
+                    self.turn_timer_secs,
+                    serde_json::to_value(&config).unwrap_or_default(),
+                )))],
+                None => Vec::new(),
+            };
             let rec = GameRoomRecord {
                 local_ref: local_ref.clone(),
                 room_code: self.code.clone(),
                 seats: self.seat_records(),
-                config: self.game_config(seed, &strategy_names),
+                config,
                 rules_rev: sorry_core::RULES_REV,
                 engine_build: store::engine_build(),
             };
-            store.create_game(&rec).map_err(|e| {
-                if store::is_paused_error(&e) {
+            if let Err(e) = store.create_game(&rec, &stages) {
+                (self.ledger, self.started_at) = prev_ledger;
+                return Err(if store::is_paused_error(&e) {
                     PAUSED.to_string()
                 } else {
                     format!("Could not record game: {e}")
-                }
-            })?;
+                });
+            }
         }
 
         self.game = Some(game);
@@ -445,7 +511,36 @@ impl Room {
         Ok(())
     }
 
-    fn seat_records(&self) -> Vec<SeatRecord> {
+    /// Each seat's accounts identity: the signed-in human, or the bot
+    /// account for the seat's strategy. All `None` without accounts.
+    fn seat_account(&self, p: &PlayerSlot) -> Option<SeatAccount> {
+        let accounts = self.accounts.as_ref()?;
+        match &p.slot_type {
+            PlayerSlotType::Human => p.account.map(|a| SeatAccount {
+                account_id: a.id,
+                bot: false,
+                guest: a.guest,
+            }),
+            PlayerSlotType::Bot { strategy } => {
+                // A forfeited human keeps their account on the seat.
+                if let Some(a) = p.account {
+                    return Some(SeatAccount {
+                        account_id: a.id,
+                        bot: false,
+                        guest: a.guest,
+                    });
+                }
+                accounts.bot_account(strategy).map(|id| SeatAccount {
+                    account_id: id,
+                    bot: true,
+                    guest: false,
+                })
+            }
+            PlayerSlotType::Empty => None,
+        }
+    }
+
+    pub fn seat_records(&self) -> Vec<SeatRecord> {
         self.players
             .iter()
             .map(|p| SeatRecord {
@@ -460,6 +555,8 @@ impl Room {
                     _ => None,
                 },
                 session_token: p.session_token.as_ref().map(|t| t.to_string()),
+                account_id: self.seat_account(p).map(|a| a.account_id),
+                guest: p.account.is_some_and(|a| a.guest),
             })
             .collect()
     }
@@ -472,6 +569,10 @@ impl Room {
             creator: self.creator,
             turn_timer_secs: self.turn_timer_secs,
             strategy_names: strategy_names.to_vec(),
+            ledger: self.ledger,
+            started_at: self.started_at,
+            forfeits: self.forfeits.clone(),
+            finished_reported: self.finished_reported.clone(),
         }
     }
 
@@ -483,34 +584,96 @@ impl Room {
             return Err(PAUSED.to_string());
         }
         let game = self.game.as_mut().ok_or("No active game")?;
-        game.apply_action(action.clone()).map_err(|e| e.to_string())?;
+        game.apply_action(action.clone())
+            .map_err(|e| e.to_string())?;
         self.action_log.push(action.clone());
 
         let (Some(store), Some(local_ref)) = (self.store.clone(), self.local_ref.clone()) else {
             return Ok(());
         };
-        if let Err(e) = self.persist_last_action(&store, &local_ref, actor, &action) {
-            let paused = e == PAUSED;
-            if !paused {
-                tracing::error!(room = %self.code, %local_ref, "ledger write failed: {e}");
+        match self.persist_last_action(&store, &local_ref, actor, &action) {
+            Ok(finished_reported) => {
+                self.finished_reported = finished_reported;
+                Ok(())
             }
-            self.action_log.pop();
-            let rules = make_rules(&self.rules_name)?;
-            self.game = Some(
-                InteractiveGame::replay(
-                    rules,
-                    self.game_strategy_names.clone(),
-                    self.seed,
-                    &self.action_log,
-                )
-                .map_err(|e| e.to_string())?,
-            );
-            if paused {
-                return Err(PAUSED.to_string());
+            Err(e) => {
+                let paused = e == PAUSED;
+                if !paused {
+                    tracing::error!(room = %self.code, %local_ref, "ledger write failed: {e}");
+                }
+                self.action_log.pop();
+                let rules = make_rules(&self.rules_name)?;
+                self.game = Some(
+                    InteractiveGame::replay(
+                        rules,
+                        self.game_strategy_names.clone(),
+                        self.seed,
+                        &self.action_log,
+                    )
+                    .map_err(|e| e.to_string())?,
+                );
+                if paused {
+                    return Err(PAUSED.to_string());
+                }
+                Err("Server could not save the move; please retry".to_string())
             }
-            return Err("Server could not save the move; please retry".to_string());
         }
-        Ok(())
+    }
+
+    /// Ledger items implied by the game's state after the latest action:
+    /// `Finished` outcomes for new finishers (rated), and the terminal at
+    /// game over. Returns the stages and the updated finished list.
+    fn ledger_stages(&self, game: &InteractiveGame) -> (Vec<LedgerStage>, Vec<usize>) {
+        let mut reported = self.finished_reported.clone();
+        let Some(mode) = self.ledger else {
+            return (Vec::new(), reported);
+        };
+        let now = game_accounts::client::unix_now();
+        let mut stages = Vec::new();
+        let forfeited = |s: usize| self.forfeits.iter().any(|(f, _)| *f == s);
+        match game.action_needed() {
+            ActionNeeded::GameOver {
+                truncated: true, ..
+            } => {
+                stages.push(LedgerStage::Terminal(
+                    game_accounts::protocol::Terminal::Abandon {
+                        reason: game_accounts::protocol::AbandonReason::Unrecoverable,
+                    },
+                ));
+            }
+            ActionNeeded::GameOver { winners, .. } => {
+                let order: Vec<usize> = winners.iter().map(|p| p.0 as usize).collect();
+                let placements = accounts::placements(self.num_players, &order, &self.forfeits);
+                stages.push(LedgerStage::Terminal(accounts::result_terminal(
+                    placements,
+                    self.started_at.unwrap_or(now),
+                    now,
+                    self.action_log.len() as u64,
+                )));
+            }
+            _ if mode == LedgerMode::Rated => {
+                let finishers: Vec<usize> = game
+                    .history()
+                    .winners
+                    .iter()
+                    .map(|p| p.0 as usize)
+                    .filter(|s| !forfeited(*s))
+                    .collect();
+                for (place, seat) in finishers.iter().enumerate() {
+                    if !reported.contains(seat) {
+                        reported.push(*seat);
+                        stages.push(LedgerStage::Outcome(game_accounts::protocol::SeatOutcome {
+                            seat: *seat as u16,
+                            kind: game_accounts::protocol::OutcomeKind::Finished,
+                            place: Some(place as u16 + 1),
+                            at: now,
+                        }));
+                    }
+                }
+            }
+            _ => {}
+        }
+        (stages, reported)
     }
 
     fn persist_last_action(
@@ -519,7 +682,7 @@ impl Room {
         local_ref: &str,
         actor: usize,
         action: &PlayerAction,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<usize>, String> {
         let game = self.game.as_ref().ok_or("No active game")?;
         let rec = ActionRecord {
             idx: (self.action_log.len() - 1) as u64,
@@ -527,7 +690,9 @@ impl Room {
             action_json: serde_json::to_string(action).map_err(|e| e.to_string())?,
             state_hash: game.state_hash(),
         };
-        let config = self.game_config(self.seed, &self.game_strategy_names);
+        let (stages, reported) = self.ledger_stages(game);
+        let mut config = self.game_config(self.seed, &self.game_strategy_names);
+        config.finished_reported = reported.clone();
         let bundle_json = if matches!(game.action_needed(), ActionNeeded::GameOver { .. }) {
             Some(self.build_bundle_json()?)
         } else {
@@ -539,14 +704,15 @@ impl Room {
             bundle_json: b,
         });
         store
-            .append_action(local_ref, &rec, &config, finish)
+            .append_action(local_ref, &rec, &config, finish, &stages)
             .map_err(|e| {
                 if store::is_paused_error(&e) {
                     PAUSED.to_string()
                 } else {
                     e.to_string()
                 }
-            })
+            })?;
+        Ok(reported)
     }
 
     fn build_bundle_json(&self) -> Result<Vec<u8>, String> {
@@ -567,7 +733,8 @@ impl Room {
                         PlayerSlotType::Bot { strategy } => Some(strategy.clone()),
                         _ => None,
                     };
-                    (p.name.clone(), None, bot)
+                    let account = self.seat_account(p).map(|a| a.account_id.to_string());
+                    (p.name.clone(), account, bot)
                 })
                 .collect(),
         };
@@ -589,8 +756,96 @@ impl Room {
         self.game = None;
         self.phase = RoomPhase::Lobby;
         self.turn_start = None;
+        self.restore_forfeited_seats();
         self.touch();
         Ok(())
+    }
+
+    /// Host toggles whether the next game is rated (accounts mode only).
+    pub fn set_rated(&mut self, rated: bool) -> Result<(), String> {
+        if self.phase != RoomPhase::Lobby {
+            return Err("Cannot change rated during game".to_string());
+        }
+        if rated && self.accounts.is_none() {
+            return Err("Rated games need accounts".to_string());
+        }
+        self.rated = rated;
+        self.touch();
+        Ok(())
+    }
+
+    /// Back in the lobby, seats a bot took over after a forfeit return to
+    /// their signed-in owner.
+    fn restore_forfeited_seats(&mut self) {
+        for (seat, _) in std::mem::take(&mut self.forfeits) {
+            if let Some(p) = self.players.get_mut(seat)
+                && p.account.is_some()
+                && matches!(p.slot_type, PlayerSlotType::Bot { .. })
+            {
+                p.slot_type = PlayerSlotType::Human;
+            }
+        }
+        self.finished_reported.clear();
+    }
+
+    /// Seat whose rated forfeit (§9.3) is pending: the current player is a
+    /// disconnected human in a rated game while penalties are allowed. The
+    /// turn timer does not autoplay for them; they get [`FORFEIT_GRACE`]
+    /// to come back instead.
+    pub fn forfeit_pending(&self) -> Option<usize> {
+        if self.ledger != Some(LedgerMode::Rated) || self.phase != RoomPhase::InGame {
+            return None;
+        }
+        if !self.accounts.as_ref()?.penalties_allowed() {
+            return None;
+        }
+        let seat = self.current_player_index()?;
+        let p = &self.players[seat];
+        (matches!(p.slot_type, PlayerSlotType::Human) && !p.connected).then_some(seat)
+    }
+
+    /// Seat that has used up its forfeit grace on its own turn.
+    pub fn forfeit_due(&self) -> Option<usize> {
+        let seat = self.forfeit_pending()?;
+        let gone = self.players[seat].disconnected_at?;
+        let since = self.turn_start.map_or(gone, |t| t.max(gone));
+        (self.active_elapsed(since) >= accounts::FORFEIT_GRACE).then_some(seat)
+    }
+
+    /// Apply a due forfeit: stage a `Disconnect` outcome, and hand the seat
+    /// to a bot for the rest of the game. Returns the forfeited seat.
+    pub fn forfeit_if_due(&mut self) -> Result<Option<usize>, String> {
+        let Some(seat) = self.forfeit_due() else {
+            return Ok(None);
+        };
+        let now = game_accounts::client::unix_now();
+        let prev_slot = self.players[seat].slot_type.clone();
+        self.players[seat].slot_type = PlayerSlotType::Bot {
+            strategy: accounts::TAKEOVER_STRATEGY.to_string(),
+        };
+        self.forfeits.push((seat, now));
+        if let (Some(store), Some(local_ref)) = (&self.store, &self.local_ref) {
+            let config = self.game_config(self.seed, &self.game_strategy_names);
+            let outcome = LedgerStage::Outcome(game_accounts::protocol::SeatOutcome {
+                seat: seat as u16,
+                kind: game_accounts::protocol::OutcomeKind::Disconnect,
+                place: None,
+                at: now,
+            });
+            if let Err(e) = store.stage(local_ref, &config, &self.seat_records(), &[outcome]) {
+                self.players[seat].slot_type = prev_slot;
+                self.forfeits.pop();
+                return Err(if store::is_paused_error(&e) {
+                    PAUSED.to_string()
+                } else {
+                    format!("Could not record forfeit: {e}")
+                });
+            }
+        }
+        tracing::info!(room = %self.code, seat, "rated forfeit; bot takes over");
+        self.reset_turn_start();
+        self.touch();
+        Ok(Some(seat))
     }
 
     pub fn return_to_lobby(&mut self) -> Result<(), String> {
@@ -600,6 +855,7 @@ impl Room {
         self.game = None;
         self.phase = RoomPhase::Lobby;
         self.turn_start = None;
+        self.restore_forfeited_seats();
         self.touch();
         Ok(())
     }
@@ -644,6 +900,12 @@ impl Room {
                 }
             }
         }
+        if !matches!(
+            self.players.get(player_index).map(|p| &p.slot_type),
+            Some(PlayerSlotType::Human)
+        ) {
+            return Err("A bot has taken over this seat".to_string());
+        }
         self.commit_action(player_index, action)?;
         self.touch();
         self.check_game_over();
@@ -664,7 +926,9 @@ impl Room {
                 _ => return Err("Current player is not a bot".to_string()),
             };
             let strategy = make_strategy(&strategy_name)?;
-            let action = game.get_bot_action(strategy.as_ref()).map_err(|e| e.to_string())?;
+            let action = game
+                .get_bot_action(strategy.as_ref())
+                .map_err(|e| e.to_string())?;
             (current, action)
         };
         self.commit_action(current, action.clone())?;
@@ -761,6 +1025,9 @@ impl Room {
             Some(left) if left.is_zero() => {}
             _ => return Ok(None),
         }
+        if self.forfeit_pending().is_some() {
+            return Ok(None);
+        }
 
         let (current, action) = {
             let game = self.game.as_ref().ok_or("No active game")?;
@@ -833,6 +1100,8 @@ impl Room {
             turn_timer_secs: self.turn_timer_secs,
             last_winners: self.last_winners.clone(),
             last_replay_ref: self.last_replay_ref.clone(),
+            rated: self.rated,
+            ledger: self.ledger,
         }
     }
 
@@ -930,7 +1199,9 @@ impl Room {
                     turn_deadline_secs: deadline,
                 }
             };
-            let _ = self.broadcast_tx.send((BroadcastTarget::AllSpectators, msg));
+            let _ = self
+                .broadcast_tx
+                .send((BroadcastTarget::AllSpectators, msg));
         }
         self.broadcast_replay_ref_if_over();
     }
@@ -1033,6 +1304,7 @@ impl Room {
             session_token: token.clone(),
             connected: was_connected,
             disconnected_at: None,
+            account: old.account,
         });
         if self.creator == from_slot {
             // Try to hand off to another still-connected human; if none,
@@ -1074,6 +1346,7 @@ impl Room {
             session_token: Some(spec.session_token),
             connected: spec.connected,
             disconnected_at: spec.disconnected_at,
+            account: spec.account,
         };
         self.touch();
         Ok(new_slot)
@@ -1081,11 +1354,21 @@ impl Room {
 
     /// Append a spectator; returns their index in `self.spectators`.
     pub fn add_spectator(&mut self, name: String, token: SessionToken) -> usize {
+        self.add_spectator_with(name, token, None)
+    }
+
+    pub fn add_spectator_with(
+        &mut self,
+        name: String,
+        token: SessionToken,
+        account: Option<SlotAccount>,
+    ) -> usize {
         self.spectators.push(Spectator {
             name,
             session_token: token,
             connected: false,
             disconnected_at: None,
+            account,
         });
         self.touch();
         self.spectators.len() - 1

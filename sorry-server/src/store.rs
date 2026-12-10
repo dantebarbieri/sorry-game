@@ -15,7 +15,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use game_accounts::protocol::{OpenMatch, OutcomeKind, SeatOutcome, Terminal};
+use game_accounts::store::{Acknowledged, LedgerEntry};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 /// Finished replays kept by an in-memory store before the oldest are pruned.
@@ -53,6 +55,11 @@ pub struct SeatRecord {
     pub bot_strategy: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_token: Option<String>,
+    /// Accounts identity bound to the seat (human account or bot account).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guest: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +70,173 @@ pub struct GameConfig {
     pub creator: usize,
     pub turn_timer_secs: Option<u64>,
     pub strategy_names: Vec<String>,
+    /// Whether this game reports to the accounts ledger, and how.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<LedgerMode>,
+    /// Unix seconds when the game started (ledger games only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
+    /// Seats that forfeited, with the unix time of the forfeit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forfeits: Vec<(usize, i64)>,
+    /// Seats whose `Finished` outcome has been staged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finished_reported: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LedgerMode {
+    Rated,
+    Casual,
+}
+
+/// An accounts-ledger write staged in the same transaction as a game write
+/// (design §8.4), so the ledger never disagrees with the action log.
+#[derive(Debug, Clone)]
+pub enum LedgerStage {
+    Open(Box<OpenMatch>),
+    Outcome(SeatOutcome),
+    Terminal(Terminal),
+}
+
+#[derive(Debug)]
+struct LedgerError(&'static str);
+
+impl std::fmt::Display for LedgerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "accounts ledger: {}", self.0)
+    }
+}
+
+impl std::error::Error for LedgerError {}
+
+fn ledger_error(msg: &'static str) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(LedgerError(msg)))
+}
+
+fn json_error(e: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+}
+
+fn load_ledger(tx: &Transaction<'_>, local_ref: &str) -> rusqlite::Result<Option<LedgerEntry>> {
+    tx.query_row(
+        "SELECT body FROM accounts_ledger WHERE local_ref = ?1",
+        params![local_ref],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()?
+    .map(|body| serde_json::from_str(&body).map_err(json_error))
+    .transpose()
+}
+
+fn save_ledger(tx: &Transaction<'_>, local_ref: &str, entry: &LedgerEntry) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE accounts_ledger SET body = ?1, deliverable = ?2 WHERE local_ref = ?3",
+        params![
+            serde_json::to_string(entry).map_err(json_error)?,
+            i64::from(entry.next_item().is_some()),
+            local_ref
+        ],
+    )?;
+    Ok(())
+}
+
+/// Mirrors `game_accounts::store::StoreTx` staging rules so entries written
+/// here are indistinguishable from ones the crate writes.
+fn stage_ledger(
+    tx: &Transaction<'_>,
+    local_ref: &str,
+    stage: &LedgerStage,
+) -> rusqlite::Result<()> {
+    match stage {
+        LedgerStage::Open(open) => {
+            let seats: std::collections::HashSet<_> = open.seats.iter().map(|s| s.seat).collect();
+            let humans: Vec<_> = open
+                .seats
+                .iter()
+                .filter(|s| !s.bot)
+                .map(|s| s.account_id)
+                .collect();
+            let distinct: std::collections::HashSet<_> = humans.iter().collect();
+            if open.seats.is_empty() || open.pool.is_empty() || open.rules_version.is_empty() {
+                return Err(ledger_error("empty open fields"));
+            }
+            if seats.len() != open.seats.len() || distinct.len() != humans.len() {
+                return Err(ledger_error("duplicate seat or account"));
+            }
+            if let Some(existing) = load_ledger(tx, local_ref)? {
+                return if existing.open.item == **open {
+                    Ok(())
+                } else {
+                    Err(ledger_error("conflicting open"))
+                };
+            }
+            let entry = LedgerEntry {
+                open: Acknowledged {
+                    item: (**open).clone(),
+                    acked: false,
+                },
+                outcomes: vec![],
+                terminal: None,
+                queued_waiting: false,
+                opened: None,
+            };
+            tx.execute(
+                "INSERT INTO accounts_ledger (local_ref, body) VALUES (?1, ?2)",
+                params![
+                    local_ref,
+                    serde_json::to_string(&entry).map_err(json_error)?
+                ],
+            )?;
+            Ok(())
+        }
+        LedgerStage::Outcome(outcome) => {
+            let mut entry =
+                load_ledger(tx, local_ref)?.ok_or_else(|| ledger_error("missing match"))?;
+            if let Some(existing) = entry.outcomes.iter().find(|o| o.item.seat == outcome.seat) {
+                return if existing.item == *outcome {
+                    Ok(())
+                } else {
+                    Err(ledger_error("conflicting seat outcome"))
+                };
+            }
+            if entry.terminal.is_some() {
+                return Err(ledger_error("outcome after terminal"));
+            }
+            if !entry.open.item.seats.iter().any(|s| s.seat == outcome.seat)
+                || (outcome.kind == OutcomeKind::Finished) != outcome.place.is_some()
+                || outcome
+                    .place
+                    .is_some_and(|p| p == 0 || p as usize > entry.open.item.seats.len())
+            {
+                return Err(ledger_error("invalid seat outcome"));
+            }
+            entry.outcomes.push(Acknowledged {
+                item: outcome.clone(),
+                acked: false,
+            });
+            save_ledger(tx, local_ref, &entry)
+        }
+        LedgerStage::Terminal(terminal) => {
+            // The entry may already be gone once a terminal was acknowledged.
+            let Some(mut entry) = load_ledger(tx, local_ref)? else {
+                return Ok(());
+            };
+            if let Some(existing) = &entry.terminal {
+                return if existing.item == *terminal {
+                    Ok(())
+                } else {
+                    Err(ledger_error("conflicting terminal"))
+                };
+            }
+            entry.terminal = Some(Acknowledged {
+                item: terminal.clone(),
+                acked: false,
+            });
+            save_ledger(tx, local_ref, &entry)
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -139,9 +313,8 @@ pub struct Store {
 
 impl Store {
     pub fn open_dir(dir: &Path) -> rusqlite::Result<Self> {
-        std::fs::create_dir_all(dir).map_err(|e| {
-            rusqlite::Error::ToSqlConversionFailure(Box::new(e))
-        })?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         let conn = Connection::open(dir.join("game.db"))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
@@ -161,8 +334,18 @@ impl Store {
     }
 
     fn init(conn: Connection, persistent: bool) -> rusqlite::Result<Self> {
+        // Shares game.db with the accounts client's own (sqlx) connections.
+        conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS game_rooms (
+            "CREATE TABLE IF NOT EXISTS accounts_ledger (
+                local_ref    TEXT PRIMARY KEY,
+                body         TEXT NOT NULL,
+                attempts     BIGINT NOT NULL DEFAULT 0,
+                next_attempt BIGINT NOT NULL DEFAULT 0,
+                parked       BIGINT NOT NULL DEFAULT 0,
+                deliverable  BIGINT NOT NULL DEFAULT 1
+            );
+            CREATE TABLE IF NOT EXISTS game_rooms (
                 local_ref    TEXT PRIMARY KEY,
                 room_code    TEXT NOT NULL,
                 seats        TEXT NOT NULL,
@@ -266,14 +449,19 @@ impl Store {
         self.conn.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    pub fn create_game(&self, rec: &GameRoomRecord) -> rusqlite::Result<()> {
+    pub fn create_game(
+        &self,
+        rec: &GameRoomRecord,
+        ledger: &[LedgerStage],
+    ) -> rusqlite::Result<()> {
         let seats = serde_json::to_string(&rec.seats).expect("seats serialize");
         let config = serde_json::to_string(&rec.config).expect("config serializes");
-        let conn = self.conn();
+        let mut conn = self.conn();
         if self.is_paused() {
             return Err(paused_error());
         }
-        conn.execute(
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
             "INSERT INTO game_rooms
                 (local_ref, room_code, seats, config, rules_rev, engine_build, status, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -288,23 +476,28 @@ impl Store {
                 now_secs()
             ],
         )?;
-        Ok(())
+        for stage in ledger {
+            stage_ledger(&tx, &rec.local_ref, stage)?;
+        }
+        tx.commit()
     }
 
     /// Commit one action (and, for the final action, the replay bundle and
-    /// `finished` status) in a single transaction.
+    /// `finished` status, plus any accounts-ledger items) in a single
+    /// transaction.
     pub fn append_action(
         &self,
         local_ref: &str,
         action: &ActionRecord,
         config: &GameConfig,
         finish: Option<FinishRecord<'_>>,
+        ledger: &[LedgerStage],
     ) -> rusqlite::Result<()> {
         let mut conn = self.conn();
         if self.is_paused() {
             return Err(paused_error());
         }
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = now_secs();
         tx.execute(
             "INSERT INTO game_actions (local_ref, idx, actor_seat, action, state_hash, at)
@@ -355,15 +548,72 @@ impl Store {
                 )?;
             }
         }
+        for stage in ledger {
+            stage_ledger(&tx, local_ref, stage)?;
+        }
         tx.commit()
     }
 
     pub fn set_status(&self, local_ref: &str, status: &str) -> rusqlite::Result<()> {
-        self.conn().execute(
+        self.set_status_with(local_ref, status, &[])
+    }
+
+    /// Update a game's status together with ledger items (e.g. an
+    /// `Abandon` terminal when a rated game is reaped).
+    pub fn set_status_with(
+        &self,
+        local_ref: &str,
+        status: &str,
+        ledger: &[LedgerStage],
+    ) -> rusqlite::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
             "UPDATE game_rooms SET status = ?2, updated_at = ?3 WHERE local_ref = ?1",
             params![local_ref, status, now_secs()],
         )?;
-        Ok(())
+        for stage in ledger {
+            stage_ledger(&tx, local_ref, stage)?;
+        }
+        tx.commit()
+    }
+
+    /// Stage ledger items and a config update without logging an action
+    /// (forfeit takeover).
+    pub fn stage(
+        &self,
+        local_ref: &str,
+        config: &GameConfig,
+        seats: &[SeatRecord],
+        ledger: &[LedgerStage],
+    ) -> rusqlite::Result<()> {
+        let mut conn = self.conn();
+        if self.is_paused() {
+            return Err(paused_error());
+        }
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE game_rooms SET config = ?2, seats = ?3, updated_at = ?4 WHERE local_ref = ?1",
+            params![
+                local_ref,
+                serde_json::to_string(config).map_err(json_error)?,
+                serde_json::to_string(seats).map_err(json_error)?,
+                now_secs()
+            ],
+        )?;
+        for stage in ledger {
+            stage_ledger(&tx, local_ref, stage)?;
+        }
+        tx.commit()
+    }
+
+    /// The accounts-ledger entry for a game, if any is still pending.
+    pub fn ledger_entry(&self, local_ref: &str) -> rusqlite::Result<Option<LedgerEntry>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let entry = load_ledger(&tx, local_ref)?;
+        tx.commit()?;
+        Ok(entry)
     }
 
     /// Rooms whose game was in progress when the process last stopped.
@@ -480,7 +730,10 @@ mod tests {
         locked_rx.recv().unwrap();
         let q = store.quiesce(Duration::from_secs(5));
         let committed_at = writer.join().unwrap();
-        assert!(q.since >= committed_at, "quiesce returned before the commit");
+        assert!(
+            q.since >= committed_at,
+            "quiesce returned before the commit"
+        );
         assert_eq!(store.status("r1").unwrap().as_deref(), Some(STATUS_ACTIVE));
         assert!(store.is_paused());
     }
@@ -492,7 +745,10 @@ mod tests {
         assert!(q1.until - q1.since <= Duration::from_secs(MAX_QUIESCE_SECS));
         let q2 = store.quiesce(Duration::from_secs(5));
         assert_eq!(q2.since, q1.since, "re-quiesce keeps the original start");
-        assert!(store.release(Some(q1.generation)).is_none(), "stale TTL timer");
+        assert!(
+            store.release(Some(q1.generation)).is_none(),
+            "stale TTL timer"
+        );
         assert!(store.is_paused());
         assert!(store.release(Some(q2.generation)).is_some());
         assert!(!store.is_paused());

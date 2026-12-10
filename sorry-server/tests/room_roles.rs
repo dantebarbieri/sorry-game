@@ -4,8 +4,8 @@ use sorry_server::messages::PlayerSlotType;
 #[tokio::test]
 async fn take_slot_moves_human_and_empties_origin() {
     let lobby = Lobby::new(10);
-    let (code, _, _) = lobby.create_room("Alice".into(), 4, None).unwrap();
-    lobby.join_room(&code, "Bob".into()).await.unwrap();
+    let (code, _, _) = lobby.create_room("Alice".into(), 4, None, None).unwrap();
+    lobby.join_room(&code, "Bob".into(), None).await.unwrap();
 
     let room = lobby.get_room(&code).unwrap();
     let mut guard = room.lock().await;
@@ -20,8 +20,8 @@ async fn take_slot_moves_human_and_empties_origin() {
 #[tokio::test]
 async fn take_slot_rejects_occupied_target() {
     let lobby = Lobby::new(10);
-    let (code, _, _) = lobby.create_room("Alice".into(), 2, None).unwrap();
-    lobby.join_room(&code, "Bob".into()).await.unwrap();
+    let (code, _, _) = lobby.create_room("Alice".into(), 2, None, None).unwrap();
+    lobby.join_room(&code, "Bob".into(), None).await.unwrap();
 
     let room = lobby.get_room(&code).unwrap();
     let mut guard = room.lock().await;
@@ -33,7 +33,7 @@ async fn take_slot_rejects_occupied_target() {
 #[tokio::test]
 async fn take_slot_updates_creator() {
     let lobby = Lobby::new(10);
-    let (code, _, _) = lobby.create_room("Alice".into(), 4, None).unwrap();
+    let (code, _, _) = lobby.create_room("Alice".into(), 4, None, None).unwrap();
 
     let room = lobby.get_room(&code).unwrap();
     let mut guard = room.lock().await;
@@ -45,8 +45,8 @@ async fn take_slot_updates_creator() {
 #[tokio::test]
 async fn become_spectator_empties_slot_and_enlists() {
     let lobby = Lobby::new(10);
-    let (code, _, _) = lobby.create_room("Alice".into(), 4, None).unwrap();
-    lobby.join_room(&code, "Bob".into()).await.unwrap();
+    let (code, _, _) = lobby.create_room("Alice".into(), 4, None, None).unwrap();
+    lobby.join_room(&code, "Bob".into(), None).await.unwrap();
 
     let room = lobby.get_room(&code).unwrap();
     let mut guard = room.lock().await;
@@ -60,8 +60,11 @@ async fn become_spectator_empties_slot_and_enlists() {
 #[tokio::test]
 async fn spectator_take_slot_seats_human() {
     let lobby = Lobby::new(10);
-    let (code, _, _) = lobby.create_room("Alice".into(), 4, None).unwrap();
-    lobby.spectate_room(&code, "Cara".into()).await.unwrap();
+    let (code, _, _) = lobby.create_room("Alice".into(), 4, None, None).unwrap();
+    lobby
+        .spectate_room(&code, "Cara".into(), None)
+        .await
+        .unwrap();
 
     let room = lobby.get_room(&code).unwrap();
     let mut guard = room.lock().await;
@@ -78,10 +81,10 @@ async fn swap_via_spectator_flow() {
     // Scenario from the ask: 4 humans; slot 0 wants to swap with slot 3.
     // Slot 0 → spectator; slot 3 → slot 0; spectator → slot 3.
     let lobby = Lobby::new(10);
-    let (code, _, _) = lobby.create_room("A".into(), 4, None).unwrap();
-    lobby.join_room(&code, "B".into()).await.unwrap();
-    lobby.join_room(&code, "C".into()).await.unwrap();
-    lobby.join_room(&code, "D".into()).await.unwrap();
+    let (code, _, _) = lobby.create_room("A".into(), 4, None, None).unwrap();
+    lobby.join_room(&code, "B".into(), None).await.unwrap();
+    lobby.join_room(&code, "C".into(), None).await.unwrap();
+    lobby.join_room(&code, "D".into(), None).await.unwrap();
 
     let room = lobby.get_room(&code).unwrap();
     let mut guard = room.lock().await;

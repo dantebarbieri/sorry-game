@@ -1,0 +1,13 @@
+{
+  "game": "sorry",
+  "bots": [
+    { "strategy": "Random", "version": "1", "name": "RandomBot", "description": "Picks a legal move uniformly at random." },
+    { "strategy": "Greedy", "version": "1", "name": "GreedyBot", "description": "Always moves closest to Home." },
+    { "strategy": "Not Sorry", "version": "1", "name": "NotSorryBot", "description": "Gets pawns out of Start first, then plays greedily." },
+    { "strategy": "Survivor", "version": "1", "name": "SurvivorBot", "description": "Attacks whoever is leading." },
+    { "strategy": "Reverse", "version": "1", "name": "ReverseBot", "description": "Parks a pawn near Start and waits for a 4 or 10 to shortcut Home." },
+    { "strategy": "Teleporter", "version": "1", "name": "TeleporterBot", "description": "Takes every 11-swap it can." },
+    { "strategy": "Sidekick", "version": "1", "name": "SidekickBot", "description": "Piles on whoever was just bumped." },
+    { "strategy": "Loser", "version": "1", "name": "LoserBot", "description": "Plays to lose; a control for the others." }
+  ]
+}

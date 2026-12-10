@@ -21,7 +21,7 @@ fn new_state() -> AppState {
 /// Alice (human, slot 0) vs two bots on Play Out. Returns (code, token).
 async fn start_game(lobby: &Lobby, turn_timer: Option<u64>) -> (String, String) {
     let (code, token, _) = lobby
-        .create_room("Alice".into(), 3, Some("PlayOut".into()))
+        .create_room("Alice".into(), 3, Some("PlayOut".into()), None)
         .unwrap();
     let room = lobby.get_room(&code).unwrap();
     let mut g = room.lock().await;
@@ -130,7 +130,7 @@ async fn quiesce_refuses_creation_and_actions_then_release_resumes() {
     assert_eq!(
         state
             .lobby
-            .create_room("Bob".into(), 2, None)
+            .create_room("Bob".into(), 2, None, None)
             .unwrap_err(),
         UPDATING
     );
@@ -165,7 +165,7 @@ async fn quiesce_refuses_creation_and_actions_then_release_resumes() {
     let applied = recv_until(&mut sock, "ActionApplied").await;
     assert_eq!(applied["player"], 0);
     assert_eq!(room.lock().await.action_log.len(), n_before + 1);
-    assert!(state.lobby.create_room("Bob".into(), 2, None).is_ok());
+    assert!(state.lobby.create_room("Bob".into(), 2, None, None).is_ok());
 }
 
 /// 11(d): if the deploy script dies while quiesced, the TTL releases.
@@ -178,7 +178,12 @@ async fn ttl_auto_releases() {
 
     admin::quiesce(&state, Duration::from_millis(300)).await;
     assert!(admin::status(&state).paused);
-    assert!(state.lobby.create_room("Bob".into(), 2, None).is_err());
+    assert!(
+        state
+            .lobby
+            .create_room("Bob".into(), 2, None, None)
+            .is_err()
+    );
 
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert!(!admin::status(&state).paused);

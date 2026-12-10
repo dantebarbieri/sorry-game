@@ -23,7 +23,7 @@ fn persistent_lobby(dir: &std::path::Path) -> Lobby {
 /// Alice (human, slot 0) vs two bots on Play Out. Returns (code, token).
 async fn start_game(lobby: &Lobby) -> (String, String) {
     let (code, token, _) = lobby
-        .create_room("Alice".into(), 3, Some("PlayOut".into()))
+        .create_room("Alice".into(), 3, Some("PlayOut".into()), None)
         .unwrap();
     let room = lobby.get_room(&code).unwrap();
     let mut g = room.lock().await;
@@ -88,13 +88,18 @@ async fn game_resumes_after_restart_and_finishes_with_replay() {
     let lobby = persistent_lobby(dir.path());
     let restored = resume::restore_rooms(&lobby);
     assert_eq!(restored.len(), 1);
-    let room = lobby.get_room(&code).expect("room restored under same code");
+    let room = lobby
+        .get_room(&code)
+        .expect("room restored under same code");
     {
         let g = room.lock().await;
         assert_eq!(g.phase, RoomPhase::InGame);
         assert_eq!(g.action_log.len(), n_before);
         assert_eq!(g.game.as_ref().unwrap().state_hash(), hash_before);
-        assert_eq!(serde_json::to_value(g.player_view(0).unwrap()).unwrap(), view_before);
+        assert_eq!(
+            serde_json::to_value(g.player_view(0).unwrap()).unwrap(),
+            view_before
+        );
         assert!(g.players.iter().all(|p| !p.connected));
         assert_eq!(g.players[0].name, "Alice");
     }
@@ -120,7 +125,13 @@ async fn game_resumes_after_restart_and_finishes_with_replay() {
     assert_eq!(bundle["replay_format"], 1);
     assert_eq!(bundle["game"], "sorry");
     assert_eq!(bundle["steps"].as_array().unwrap().len(), n_actions);
-    assert_eq!(bundle["header"]["outcome"]["placements"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        bundle["header"]["outcome"]["placements"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
     assert_eq!(bundle["history"]["rng_mode"], "split");
 
     // A second restart finds nothing left to resume.
@@ -226,7 +237,10 @@ async fn restored_seat_reconnects_and_shutdown_sends_1012() {
     };
     let v: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["type"], "GameState", "got {v}");
-    assert!(v["turn_deadline_secs"].as_u64().is_some(), "turn timer restarted");
+    assert!(
+        v["turn_deadline_secs"].as_u64().is_some(),
+        "turn timer restarted"
+    );
 
     state.shutdown.send(true).unwrap();
     let close = loop {
@@ -270,9 +284,11 @@ async fn replay_endpoint_404_while_live_then_200() {
     let steps = bundle["steps"].as_array().unwrap();
     assert_eq!(steps.len(), room.lock().await.action_log.len());
     assert!(matches!(
-        serde_json::from_value::<sorry_core::PlayerView>(steps.last().unwrap()["view_after"].clone())
-            .unwrap()
-            .action_needed,
+        serde_json::from_value::<sorry_core::PlayerView>(
+            steps.last().unwrap()["view_after"].clone()
+        )
+        .unwrap()
+        .action_needed,
         ActionNeeded::GameOver { .. }
     ));
 }

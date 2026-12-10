@@ -3,6 +3,9 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures::stream::SplitSink;
 use futures::{SinkExt, StreamExt};
+use game_accounts::auth::{AuthError, HelloAuth, Player, REVOKED_CLOSE_CODE, TokenVerifier};
+use game_accounts::client::unix_now;
+use game_accounts::protocol::EventEnvelope;
 use tokio::sync::broadcast;
 
 use crate::AppState;
@@ -15,6 +18,7 @@ const DISCONNECT_AUTO_KICK_SECS: u64 = 60;
 const SPECTATOR_AUTO_KICK_SECS: u64 = 300;
 const HOST_AUTO_PROMOTE_SECS: u64 = 10;
 const BOT_TURN_DELAY_MS: u64 = 500;
+const FORFEIT_POLL: Duration = Duration::from_secs(1);
 
 pub async fn handle_player_ws(
     ws: WebSocket,
@@ -26,6 +30,46 @@ pub async fn handle_player_ws(
     // Mutable because the player may move between slots via `TakeSlot`.
     let mut player_index = player_index;
     let (mut ws_tx, mut ws_rx) = ws.split();
+
+    // Account-bound seats must prove the account with a Hello first frame
+    // (§8.3); anonymous seats (and servers without accounts) skip this.
+    let bound = {
+        let guard = room.lock().await;
+        guard.players[player_index]
+            .account
+            .zip(guard.accounts.clone())
+    };
+    let mut authed: Option<(Player, broadcast::Receiver<EventEnvelope>)> = None;
+    if let Some((seat_account, accounts)) = bound {
+        let events = accounts.client.events();
+        let first = async {
+            loop {
+                match ws_rx.next().await {
+                    Some(Ok(Message::Text(t))) => return Some(t.to_string()),
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    _ => return None,
+                }
+            }
+        };
+        let result = HelloAuth::new(Instant::now())
+            .wait(first, accounts.client.verifier(), unix_now())
+            .await;
+        match result {
+            Ok(player) if player.id == seat_account.id => authed = Some((player, events)),
+            Ok(_) => {
+                send_close(&mut ws_tx, CLOSE_POLICY, "seat belongs to another account").await;
+                return;
+            }
+            Err(AuthError::Revoked) => {
+                send_close(&mut ws_tx, REVOKED_CLOSE_CODE, "session revoked").await;
+                return;
+            }
+            Err(e) => {
+                send_close(&mut ws_tx, CLOSE_POLICY, &e.to_string()).await;
+                return;
+            }
+        }
+    }
 
     let mut broadcast_rx = {
         let mut room_guard = room.lock().await;
@@ -73,6 +117,21 @@ pub async fn handle_player_ws(
             _ = shutdown_rx.changed() => {
                 send_restart_close(&mut ws_tx).await;
                 break;
+            }
+            ev = next_event(&mut authed) => {
+                if matches!(ev, Err(broadcast::error::RecvError::Closed)) {
+                    // Accounts client gone; stop watching rather than spin.
+                    if let Some((player, _)) = authed.take() {
+                        tracing::warn!(account = %player.id, "accounts event stream closed");
+                    }
+                    continue;
+                }
+                if let Some((player, _)) = &authed
+                    && revoked(ev, player, &room).await
+                {
+                    send_close(&mut ws_tx, REVOKED_CLOSE_CODE, "session revoked").await;
+                    break;
+                }
             }
             msg = ws_rx.next() => {
                 match msg {
@@ -192,9 +251,8 @@ pub async fn handle_player_ws(
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(DISCONNECT_AUTO_KICK_SECS)).await;
             let mut room_guard = room_clone.lock().await;
-            let kicked = room_guard.auto_kick_disconnected(Duration::from_secs(
-                DISCONNECT_AUTO_KICK_SECS,
-            ));
+            let kicked =
+                room_guard.auto_kick_disconnected(Duration::from_secs(DISCONNECT_AUTO_KICK_SECS));
             for (_, token) in &kicked {
                 if let Some(t) = token {
                     state_ref.lobby.sessions.remove(t);
@@ -223,10 +281,14 @@ pub async fn handle_spectator_ws(
         let idx = match room_guard.find_spectator(&token) {
             Some(i) => i,
             None => {
-                send_msg(&mut ws_tx, &ServerMessage::Error {
-                    code: "unknown_spectator".to_string(),
-                    message: "Spectator session not found".to_string(),
-                }).await;
+                send_msg(
+                    &mut ws_tx,
+                    &ServerMessage::Error {
+                        code: "unknown_spectator".to_string(),
+                        message: "Spectator session not found".to_string(),
+                    },
+                )
+                .await;
                 return;
             }
         };
@@ -350,6 +412,22 @@ async fn handle_player_message(
 
     match msg {
         ClientMessage::Ping => PlayerOutcome::Reply(ServerMessage::Pong),
+        // Only meaningful as the first frame on an account-bound seat.
+        ClientMessage::Hello { .. } => PlayerOutcome::Nothing,
+
+        ClientMessage::SetRated { rated } => {
+            let mut room_guard = room.lock().await;
+            if player_index != room_guard.creator {
+                return PlayerOutcome::Reply(not_creator("change rated"));
+            }
+            match room_guard.set_rated(rated) {
+                Ok(()) => {
+                    room_guard.broadcast_lobby_state();
+                    PlayerOutcome::Nothing
+                }
+                Err(e) => PlayerOutcome::Reply(err("set_rated_error", e)),
+            }
+        }
 
         ClientMessage::ConfigureSlot { slot, player_type } => {
             let mut room_guard = room.lock().await;
@@ -564,11 +642,17 @@ async fn handle_spectator_message(
 
     match msg {
         ClientMessage::Ping => Some(ServerMessage::Pong),
+        ClientMessage::Hello { .. } => None,
         ClientMessage::TakeSlot { slot } => {
             let mut room_guard = room.lock().await;
             let spec_idx = match room_guard.find_spectator(token) {
                 Some(i) => i,
-                None => return Some(err("unknown_spectator", "Spectator session not found".to_string())),
+                None => {
+                    return Some(err(
+                        "unknown_spectator",
+                        "Spectator session not found".to_string(),
+                    ));
+                }
             };
             match room_guard.spectator_take_slot(spec_idx, slot) {
                 Ok(new_slot) => {
@@ -656,9 +740,15 @@ fn schedule_turn_timeout(room: SharedRoom) {
                 }
                 if room_guard.is_paused() {
                     Some(Duration::from_millis(PAUSED_RETRY_MS))
+                } else if room_guard.forfeit_due().is_some() {
+                    None
                 } else {
+                    let pending = room_guard.forfeit_pending().is_some();
                     match room_guard.turn_remaining() {
                         None => return,
+                        // A disconnected rated player gets the forfeit
+                        // grace instead of an autoplay; poll for it.
+                        _ if pending => Some(FORFEIT_POLL),
                         Some(left) if left.is_zero() => None,
                         // +50ms absorbs scheduler jitter.
                         Some(left) => Some(left + Duration::from_millis(50)),
@@ -673,6 +763,21 @@ fn schedule_turn_timeout(room: SharedRoom) {
             let mut room_guard = room.lock().await;
             if room_guard.turn_epoch != epoch {
                 return;
+            }
+            match room_guard.forfeit_if_due() {
+                Ok(Some(_)) => {
+                    room_guard.broadcast_lobby_state();
+                    room_guard.broadcast_game_state();
+                    drop(room_guard);
+                    drive_turn(room.clone()).await;
+                    return;
+                }
+                Ok(None) => {}
+                Err(e) if e == PAUSED => continue,
+                Err(e) => {
+                    tracing::error!("Forfeit failed: {e}");
+                    return;
+                }
             }
             match room_guard.check_turn_timeout() {
                 Ok(Some((player, action))) => {
@@ -742,6 +847,47 @@ pub async fn drive_turn(room: SharedRoom) {
     } else {
         schedule_turn_timeout(room);
     }
+}
+
+/// Policy-violation close for a failed Hello.
+const CLOSE_POLICY: u16 = 1008;
+
+/// Next accounts event for an authenticated socket; never resolves for an
+/// anonymous one.
+async fn next_event(
+    authed: &mut Option<(Player, broadcast::Receiver<EventEnvelope>)>,
+) -> Result<EventEnvelope, broadcast::error::RecvError> {
+    match authed {
+        Some((_, rx)) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Whether an accounts event ends this player's session (revoked or
+/// suspended). After a lag, re-check the admission state directly.
+async fn revoked(
+    ev: Result<EventEnvelope, broadcast::error::RecvError>,
+    player: &Player,
+    room: &SharedRoom,
+) -> bool {
+    let now = unix_now();
+    match ev {
+        Ok(env) => TokenVerifier::closes_player(&env.event, player, now),
+        Err(broadcast::error::RecvError::Lagged(_)) => {
+            let accounts = room.lock().await.accounts.clone();
+            accounts.is_some_and(|a| !a.client.verifier().admitted_player_allowed(player, now))
+        }
+        Err(broadcast::error::RecvError::Closed) => false,
+    }
+}
+
+async fn send_close(tx: &mut SplitSink<WebSocket, Message>, code: u16, reason: &str) {
+    let _ = tx
+        .send(Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.to_string().into(),
+        })))
+        .await;
 }
 
 /// Close code 1012 ("service restart"): tells clients to reconnect promptly
