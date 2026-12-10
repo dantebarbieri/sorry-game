@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// Vendor the shared accounts TS packages (`@danteb/accounts-client`,
-// `@danteb/accounts-svelte`) from dantebarbieri/game-accounts at a pinned
-// commit. They aren't published to npm, so we build + `pnpm pack` them and
-// commit the tarballs under `frontend/vendor/`; package.json references them
-// with `file:` (plus a pnpm override so the svelte package's dependency on
-// the client resolves to the same tarball). CI and Docker builds then need
+// Vendor the shared accounts TS client (`@danteb/accounts-client`, which
+// also provides the `<accounts-header>` widget) from
+// dantebarbieri/game-accounts at a pinned commit. It isn't published to npm,
+// so we build + `pnpm pack` it and commit the tarball under `frontend/vendor/`;
+// package.json references it with `file:`. CI and Docker builds then need
 // nothing beyond `pnpm install --frozen-lockfile`.
 //
 // To bump: change REV, run `node scripts/vendor-accounts.mjs` from
@@ -16,8 +15,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const REPO = 'https://github.com/dantebarbieri/game-accounts';
-export const REV = '5f7fc296a6e68623dd903b05ce1fc00abdc0505a';
-const PACKAGES = ['client', 'svelte'];
+export const REV = '046033f3fc8c4b7a8640135770fc732cda00c2ff';
+const PACKAGES = ['client'];
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const vendor = join(frontend, 'vendor');

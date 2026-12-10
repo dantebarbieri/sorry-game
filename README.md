@@ -122,7 +122,7 @@ The image ships `game-admin`, run as `docker exec <svc> game-admin …` (design 
 
 ### Vendored accounts packages
 
-The browser packages `@danteb/accounts-client` and `@danteb/accounts-svelte` aren't published to npm. They're built from a pinned game-accounts commit and committed as tarballs in `frontend/vendor/`, referenced from `package.json` via `file:` (with a pnpm override so the svelte package resolves the same client). CI and Docker need nothing beyond `pnpm install --frozen-lockfile`. To bump them, edit `REV` in `frontend/scripts/vendor-accounts.mjs`, then:
+The browser package `@danteb/accounts-client` isn't published to npm. It's built from a pinned game-accounts commit and committed as a tarball in `frontend/vendor/`, referenced from `package.json` via `file:`. The site header uses its framework-neutral `<accounts-header>` widget (`@danteb/accounts-client/header`, wrapped by `src/lib/components/AccountHeader.svelte`) bound to the app's single shared `AccountsClient`; it appears on every page once `/api/meta` advertises accounts and is absent otherwise. CI and Docker need nothing beyond `pnpm install --frozen-lockfile`. To bump them, edit `REV` in `frontend/scripts/vendor-accounts.mjs`, then:
 
 ```bash
 cd frontend

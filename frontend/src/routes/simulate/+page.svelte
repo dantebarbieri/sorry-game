@@ -191,7 +191,12 @@
 	}
 	@media (max-width: 64rem) {
 		.sim {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	@media (max-width: 30rem) {
+		.sim {
+			padding: 0.75rem;
 		}
 	}
 	section {
@@ -215,7 +220,7 @@
 	}
 	.grid {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		gap: 0.6rem 0.8rem;
 		margin-bottom: 0.75rem;
 	}
@@ -241,6 +246,7 @@
 		border-radius: 4px;
 		padding: 0.3rem 0.5rem;
 		font: inherit;
+		min-width: 0;
 	}
 	:global(.app[data-skin='light']) input[type='number'],
 	:global(.app[data-skin='light']) select {
@@ -259,7 +265,7 @@
 		padding: 0;
 		margin: 0 0 0.75rem;
 		display: grid;
-		grid-template-columns: 1fr 1fr;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		gap: 0.4rem 0.8rem;
 	}
 	.seats legend {

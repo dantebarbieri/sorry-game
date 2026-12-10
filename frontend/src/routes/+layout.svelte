@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
+	import AccountHeader from '#lib/components/AccountHeader.svelte';
 	import {
 		createThemeStore,
 		provideTheme,
@@ -66,6 +67,7 @@
 				</button>
 			{/each}
 		</div>
+		<AccountHeader />
 	</header>
 
 	<main>
@@ -109,7 +111,8 @@
 		z-index: 50;
 		display: flex;
 		align-items: center;
-		gap: 1rem;
+		flex-wrap: wrap;
+		gap: 0.5rem 1rem;
 		padding: 0.65rem 1.25rem;
 		background: rgba(14, 20, 28, 0.88);
 		backdrop-filter: blur(8px);
@@ -131,8 +134,23 @@
 
 	.nav nav {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.25rem;
 		flex: 1;
+	}
+
+	@media (max-width: 640px) {
+		/* The wrapped header is tall on phones; let it scroll away. */
+		.nav {
+			position: static;
+			padding: 0.5rem 0.75rem;
+		}
+		.nav nav a {
+			padding: 0.3rem 0.5rem;
+		}
+		.nav :global(.account-header) {
+			flex-basis: 100%;
+		}
 	}
 
 	.nav nav a {

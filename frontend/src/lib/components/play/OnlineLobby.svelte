@@ -4,7 +4,6 @@
 		createRoom,
 		joinRoom,
 		spectateRoom,
-		meta,
 		myRooms,
 		DEFAULT_SERVER_URL,
 		type MyRoom,
@@ -16,9 +15,8 @@
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
 	import OnlineReplayButton from './OnlineReplayButton.svelte';
-	import { AccountChip, SignInDialog } from '@danteb/accounts-svelte';
 	import type { AccountState } from '@danteb/accounts-client';
-	import { accounts, configureAccounts, gameToken } from '#lib/play/accounts.svelte.ts';
+	import { accounts, gameToken, probeAccounts } from '#lib/play/accounts.svelte.ts';
 
 	interface Props {
 		controller: OnlineController;
@@ -49,19 +47,11 @@
 	let rulesChoice = $state('Standard');
 	let roomCode = $state('');
 	let error = $state<string | null>(null);
-	let signInOpen = $state(false);
 	let account = $state<AccountState | null>(null);
 	let resumable = $state<MyRoom[]>([]);
 
-	// Accounts are enabled only when the server advertises them in /api/meta.
-	async function probeAccounts(base: string) {
-		try {
-			configureAccounts((await meta(base)).accounts);
-		} catch {
-			configureAccounts(null);
-		}
-	}
-
+	// Accounts are enabled only when the server advertises them in /api/meta;
+	// the site header (AccountHeader) shows sign-in state and actions.
 	$effect(() => {
 		const c = accounts.client;
 		if (!c) {
@@ -365,11 +355,10 @@
 	<div class="landing">
 		<div class="title-row">
 			<h2>Online play</h2>
-			{#if accounts.client}
-				<AccountChip client={accounts.client} onSignIn={() => (signInOpen = true)} />
-				<SignInDialog client={accounts.client} bind:open={signInOpen} />
-			{/if}
 		</div>
+		{#if pendingRoom && accounts.client && !signedIn}
+			<p class="hint">Sign in from the account bar at the top of the page to join room {pendingRoom}.</p>
+		{/if}
 		<p class="hint">
 			Create or join a room served by a local <code>sorry-server</code> (default:
 			<code>{DEFAULT_SERVER_URL}</code>).

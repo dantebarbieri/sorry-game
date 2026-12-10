@@ -21,11 +21,11 @@ clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
 sha2 = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
-game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "5f7fc296a6e68623dd903b05ce1fc00abdc0505a", version = "0.1.0" }
-game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "5f7fc296a6e68623dd903b05ce1fc00abdc0505a", version = "0.1.0" }
+game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "046033f3fc8c4b7a8640135770fc732cda00c2ff", version = "0.1.0" }
+game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "046033f3fc8c4b7a8640135770fc732cda00c2ff", version = "0.1.0" }
 
 [dev-dependencies]
-game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "5f7fc296a6e68623dd903b05ce1fc00abdc0505a", version = "0.1.0", features = ["dev-fake"] }
+game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "046033f3fc8c4b7a8640135770fc732cda00c2ff", version = "0.1.0", features = ["dev-fake"] }
 tokio-tungstenite = "0.24"
 reqwest = { version = "0.12", features = ["json"] }
 tempfile = "3.27.0"

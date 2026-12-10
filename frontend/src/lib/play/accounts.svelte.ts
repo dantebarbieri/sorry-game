@@ -3,7 +3,7 @@
 // set server-side); without it online play is anonymous exactly as before.
 
 import { AccountsClient } from '@danteb/accounts-client';
-import type { AccountsMeta } from './rest-client';
+import { meta, type AccountsMeta } from './rest-client';
 
 let client = $state.raw<AccountsClient | null>(null);
 let info = $state.raw<AccountsMeta | null>(null);
@@ -41,6 +41,16 @@ export function configureAccounts(meta: AccountsMeta | undefined | null) {
 		console.warn('[accounts] disabled:', e);
 		client = null;
 		info = null;
+	}
+}
+
+/** Enable accounts if the game server at `base` advertises them in
+ *  `/api/meta`; an unreachable server disables them. */
+export async function probeAccounts(base: string) {
+	try {
+		configureAccounts((await meta(base)).accounts);
+	} catch {
+		configureAccounts(null);
 	}
 }
 
