@@ -13,7 +13,7 @@
 
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -90,9 +90,51 @@ pub struct FinishRecord<'a> {
     pub bundle_json: &'a [u8],
 }
 
+/// Longest a quiesce may last; the deploy script can't freeze games longer.
+pub const MAX_QUIESCE_SECS: u64 = 120;
+/// How long clients/bots wait before resending a `paused` action.
+pub const PAUSED_RETRY_MS: u64 = 1000;
+
+/// Error carried inside `rusqlite::Error` when a write is refused because
+/// the store is quiesced. Detect with [`is_paused_error`].
+#[derive(Debug)]
+struct PausedError;
+
+impl std::fmt::Display for PausedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("paused")
+    }
+}
+
+impl std::error::Error for PausedError {}
+
+fn paused_error() -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(PausedError))
+}
+
+pub fn is_paused_error(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::ToSqlConversionFailure(inner) if inner.is::<PausedError>())
+}
+
+/// Active quiesce (deploy barrier, design §8.5). In memory only, so a new
+/// process always starts unpaused.
+#[derive(Debug, Clone, Copy)]
+pub struct Quiesce {
+    pub generation: u64,
+    pub since: Instant,
+    pub until: Instant,
+}
+
+#[derive(Default)]
+struct QuiesceSlot {
+    current: Option<Quiesce>,
+    next_generation: u64,
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
     persistent: bool,
+    quiesce: Mutex<QuiesceSlot>,
 }
 
 impl Store {
@@ -152,7 +194,67 @@ impl Store {
         Ok(Self {
             conn: Mutex::new(conn),
             persistent,
+            quiesce: Mutex::new(QuiesceSlot::default()),
         })
+    }
+
+    fn quiesce_slot(&self) -> std::sync::MutexGuard<'_, QuiesceSlot> {
+        self.quiesce.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Pause all writes for up to `ttl` (capped at [`MAX_QUIESCE_SECS`]).
+    /// Takes the write lock first, so it returns only after any in-flight
+    /// commit has finished; every later commit is refused until release.
+    /// Re-quiescing while paused extends the TTL and keeps `since`.
+    pub fn quiesce(&self, ttl: Duration) -> Quiesce {
+        let ttl = ttl.min(Duration::from_secs(MAX_QUIESCE_SECS));
+        let _write = self.conn();
+        let mut slot = self.quiesce_slot();
+        let now = Instant::now();
+        let since = match slot.current {
+            Some(q) if q.until > now => q.since,
+            _ => now,
+        };
+        slot.next_generation += 1;
+        let q = Quiesce {
+            generation: slot.next_generation,
+            since,
+            until: now + ttl,
+        };
+        slot.current = Some(q);
+        q
+    }
+
+    /// Lift the quiesce. With `generation`, only if it is still the current
+    /// one (so a stale TTL timer can't end a newer quiesce). Returns the
+    /// lifted quiesce, if any.
+    pub fn release(&self, generation: Option<u64>) -> Option<Quiesce> {
+        let mut slot = self.quiesce_slot();
+        match (slot.current, generation) {
+            (Some(q), Some(g)) if q.generation != g => None,
+            (current, _) => {
+                slot.current = None;
+                current
+            }
+        }
+    }
+
+    /// The active quiesce, or `None` (also once its TTL has passed, even if
+    /// the release task hasn't run yet).
+    pub fn quiesced(&self) -> Option<Quiesce> {
+        let slot = self.quiesce_slot();
+        slot.current.filter(|q| q.until > Instant::now())
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.quiesced().is_some()
+    }
+
+    /// The quiesce not yet released, even if its TTL has passed. Timers use
+    /// it to freeze over `[since, min(now, until)]` until the release task
+    /// credits the pause, so an expiry never makes a clock jump.
+    pub fn unreleased_quiesce(&self) -> Option<Quiesce> {
+        self.quiesce_slot().current
     }
 
     /// Whether games survive a restart (i.e. `STATE_DIR` was set).
@@ -167,7 +269,11 @@ impl Store {
     pub fn create_game(&self, rec: &GameRoomRecord) -> rusqlite::Result<()> {
         let seats = serde_json::to_string(&rec.seats).expect("seats serialize");
         let config = serde_json::to_string(&rec.config).expect("config serializes");
-        self.conn().execute(
+        let conn = self.conn();
+        if self.is_paused() {
+            return Err(paused_error());
+        }
+        conn.execute(
             "INSERT INTO game_rooms
                 (local_ref, room_code, seats, config, rules_rev, engine_build, status, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -195,6 +301,9 @@ impl Store {
         finish: Option<FinishRecord<'_>>,
     ) -> rusqlite::Result<()> {
         let mut conn = self.conn();
+        if self.is_paused() {
+            return Err(paused_error());
+        }
         let tx = conn.transaction()?;
         let now = now_secs();
         tx.execute(
@@ -338,5 +447,54 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// Design test 11(b): a commit already in flight finishes first, and
+    /// `quiesce` returns only after it; the next commit is refused.
+    #[test]
+    fn quiesce_waits_for_in_flight_commit() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let writer = {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                let conn = store.conn();
+                locked_tx.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                conn.execute(
+                    "INSERT INTO game_rooms
+                        (local_ref, room_code, seats, config, rules_rev, engine_build, status, updated_at)
+                     VALUES ('r1', 'CODE', '[]', '{}', 2, 'test', 'active', 0)",
+                    [],
+                )
+                .unwrap();
+                Instant::now()
+            })
+        };
+        locked_rx.recv().unwrap();
+        let q = store.quiesce(Duration::from_secs(5));
+        let committed_at = writer.join().unwrap();
+        assert!(q.since >= committed_at, "quiesce returned before the commit");
+        assert_eq!(store.status("r1").unwrap().as_deref(), Some(STATUS_ACTIVE));
+        assert!(store.is_paused());
+    }
+
+    #[test]
+    fn quiesce_ttl_is_capped_and_generation_guards_release() {
+        let store = Store::open_in_memory().unwrap();
+        let q1 = store.quiesce(Duration::from_secs(10_000));
+        assert!(q1.until - q1.since <= Duration::from_secs(MAX_QUIESCE_SECS));
+        let q2 = store.quiesce(Duration::from_secs(5));
+        assert_eq!(q2.since, q1.since, "re-quiesce keeps the original start");
+        assert!(store.release(Some(q1.generation)).is_none(), "stale TTL timer");
+        assert!(store.is_paused());
+        assert!(store.release(Some(q2.generation)).is_some());
+        assert!(!store.is_paused());
     }
 }

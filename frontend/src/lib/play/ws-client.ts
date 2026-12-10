@@ -93,6 +93,9 @@ export type ServerMessage =
 	| { type: 'PlayerReconnected'; player_index: number }
 	| { type: 'Kicked'; reason: string }
 	| { type: 'Error'; code: string; message: string }
+	/** Server is quiescing for an update; nothing was committed. Resend
+	 *  the last action after `retry_after_ms`. */
+	| { type: 'Paused'; retry_after_ms: number }
 	| { type: 'Pong' };
 
 export type WsStatus = 'connecting' | 'open' | 'closed' | 'error';

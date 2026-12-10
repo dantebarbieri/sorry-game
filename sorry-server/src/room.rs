@@ -15,6 +15,10 @@ const LOBBY_IDLE_TIMEOUT_SECS: u64 = 30 * 60;
 const BROADCAST_CAPACITY: usize = 256;
 const DEFAULT_TURN_TIMER_SECS: u64 = 60;
 
+/// Error string for a commit refused because the server is quiesced for a
+/// deploy. Callers turn it into `ServerMessage::Paused` and retry.
+pub const PAUSED: &str = "paused";
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RoomPhase {
     Lobby,
@@ -74,6 +78,9 @@ pub struct Room {
     pub last_winners: Vec<usize>,
     pub turn_timer_secs: Option<u64>,
     pub turn_start: Option<Instant>,
+    /// Bumped whenever a new turn starts; a sleeping timeout task exits if
+    /// the epoch it was scheduled for has passed.
+    pub turn_epoch: u64,
     /// Durable ledger (§8.5). `None` only in unit tests that build rooms
     /// directly.
     pub store: Option<Arc<Store>>,
@@ -127,6 +134,7 @@ impl Room {
             last_winners: Vec::new(),
             turn_timer_secs: Some(DEFAULT_TURN_TIMER_SECS),
             turn_start: None,
+            turn_epoch: 0,
             store: None,
             local_ref: None,
             seed: 0,
@@ -416,9 +424,13 @@ impl Room {
                 rules_rev: sorry_core::RULES_REV,
                 engine_build: store::engine_build(),
             };
-            store
-                .create_game(&rec)
-                .map_err(|e| format!("Could not record game: {e}"))?;
+            store.create_game(&rec).map_err(|e| {
+                if store::is_paused_error(&e) {
+                    PAUSED.to_string()
+                } else {
+                    format!("Could not record game: {e}")
+                }
+            })?;
         }
 
         self.game = Some(game);
@@ -467,6 +479,9 @@ impl Room {
     /// If the ledger write fails the game is rolled back to its prior state
     /// and the action is rejected.
     fn commit_action(&mut self, actor: usize, action: PlayerAction) -> Result<(), String> {
+        if self.is_paused() {
+            return Err(PAUSED.to_string());
+        }
         let game = self.game.as_mut().ok_or("No active game")?;
         game.apply_action(action.clone()).map_err(|e| e.to_string())?;
         self.action_log.push(action.clone());
@@ -475,7 +490,10 @@ impl Room {
             return Ok(());
         };
         if let Err(e) = self.persist_last_action(&store, &local_ref, actor, &action) {
-            tracing::error!(room = %self.code, %local_ref, "ledger write failed: {e}");
+            let paused = e == PAUSED;
+            if !paused {
+                tracing::error!(room = %self.code, %local_ref, "ledger write failed: {e}");
+            }
             self.action_log.pop();
             let rules = make_rules(&self.rules_name)?;
             self.game = Some(
@@ -487,6 +505,9 @@ impl Room {
                 )
                 .map_err(|e| e.to_string())?,
             );
+            if paused {
+                return Err(PAUSED.to_string());
+            }
             return Err("Server could not save the move; please retry".to_string());
         }
         Ok(())
@@ -519,7 +540,13 @@ impl Room {
         });
         store
             .append_action(local_ref, &rec, &config, finish)
-            .map_err(|e| e.to_string())
+            .map_err(|e| {
+                if store::is_paused_error(&e) {
+                    PAUSED.to_string()
+                } else {
+                    e.to_string()
+                }
+            })
     }
 
     fn build_bundle_json(&self) -> Result<Vec<u8>, String> {
@@ -661,6 +688,7 @@ impl Room {
     }
 
     pub fn reset_turn_start(&mut self) {
+        self.turn_epoch += 1;
         if self.turn_timer_secs.is_none() || self.phase != RoomPhase::InGame {
             self.turn_start = None;
             return;
@@ -674,25 +702,64 @@ impl Room {
     }
 
     pub fn turn_deadline_secs(&self) -> Option<u64> {
-        let timer = self.turn_timer_secs?;
+        self.turn_remaining().map(|d| d.as_secs())
+    }
+
+    /// Time left on the current human's turn timer, excluding any time the
+    /// server has spent quiesced. `None` when no timer is running.
+    pub fn turn_remaining(&self) -> Option<Duration> {
+        let timer = Duration::from_secs(self.turn_timer_secs?);
         let start = self.turn_start?;
-        Some(timer.saturating_sub(start.elapsed().as_secs()))
+        Some(timer.saturating_sub(self.active_elapsed(start)))
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.store.as_ref().is_some_and(|s| s.is_paused())
+    }
+
+    /// Time since `start` minus the part of an ongoing quiesce after it, so
+    /// timers freeze while paused. Completed pauses are credited by
+    /// [`Room::credit_pause`].
+    pub fn active_elapsed(&self, start: Instant) -> Duration {
+        let elapsed = start.elapsed();
+        match self.store.as_ref().and_then(|s| s.unreleased_quiesce()) {
+            Some(q) => {
+                let from = q.since.max(start);
+                let to = q.until.min(Instant::now());
+                elapsed.saturating_sub(to.saturating_duration_since(from))
+            }
+            None => elapsed,
+        }
+    }
+
+    /// Credit a finished quiesce of length `paused` like downtime: shift the
+    /// turn timer, disconnect grace and idle clocks forward so the pause
+    /// counts against nobody.
+    pub fn credit_pause(&mut self, paused: Duration) {
+        let shift = |t: &mut Instant| *t = (*t + paused).min(Instant::now());
+        if let Some(t) = self.turn_start.as_mut() {
+            shift(t);
+        }
+        shift(&mut self.last_activity);
+        for p in &mut self.players {
+            if let Some(t) = p.disconnected_at.as_mut() {
+                shift(t);
+            }
+        }
+        for s in &mut self.spectators {
+            if let Some(t) = s.disconnected_at.as_mut() {
+                shift(t);
+            }
+        }
     }
 
     /// If the current human's turn has exceeded the timer, pick a random legal
     /// action and apply it. Returns the applied `(player, action)` when a
     /// timeout fired.
     pub fn check_turn_timeout(&mut self) -> Result<Option<(usize, PlayerAction)>, String> {
-        let timer = match self.turn_timer_secs {
-            Some(t) => t,
-            None => return Ok(None),
-        };
-        let start = match self.turn_start {
-            Some(s) => s,
-            None => return Ok(None),
-        };
-        if start.elapsed().as_secs() < timer {
-            return Ok(None);
+        match self.turn_remaining() {
+            Some(left) if left.is_zero() => {}
+            _ => return Ok(None),
         }
 
         let (current, action) = {

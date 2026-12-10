@@ -175,6 +175,9 @@
 		{#if mode === 'online' && online.gameOver && online.lobby?.last_replay_ref}
 			<OnlineReplayButton replayRef={online.lobby.last_replay_ref} baseUrl={online.baseUrl} />
 		{/if}
+		{#if mode === 'online' && online.updating}
+			<span class="updating" role="status">Updating… your move will be sent automatically</span>
+		{/if}
 	</div>
 
 	{#if mode === 'online' && !showBoard}
@@ -263,6 +266,12 @@
 		padding: 0.35rem 1rem;
 		background: rgba(0, 0, 0, 0.2);
 		border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+	}
+	.updating {
+		align-self: center;
+		margin-left: auto;
+		font-size: 0.85rem;
+		opacity: 0.8;
 	}
 	:global(.app[data-skin='light']) .tabs {
 		background: rgba(0, 0, 0, 0.04);

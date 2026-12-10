@@ -17,7 +17,8 @@ RUN mkdir -p sorry-wasm/src && : > sorry-wasm/src/lib.rs
 RUN --mount=type=cache,id=sorry-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=sorry-server-target,target=/app/target,sharing=locked \
     cargo build --release --package sorry-server \
-    && cp /app/target/release/sorry-server /usr/local/bin/sorry-server
+    && cp /app/target/release/sorry-server /usr/local/bin/sorry-server \
+    && cp /app/target/release/game-admin /usr/local/bin/game-admin
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
@@ -25,6 +26,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /usr/local/bin/sorry-server /usr/local/bin/sorry-server
+# Deploy quiesce barrier: `docker exec <svc> game-admin quiesce|release|status`
+# talks to the admin listener on 127.0.0.1:9090 (container-local, not exposed).
+COPY --from=build /usr/local/bin/game-admin /usr/local/bin/game-admin
 
 ENV SORRY_PORT=8080 \
     SORRY_CORS_ORIGIN="" \

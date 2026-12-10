@@ -12,6 +12,7 @@ import {
 	type ServerMessage
 } from './ws-client';
 import { wsUrl } from './rest-client';
+import { PausedResender } from './paused-resender';
 
 function playerViewToGameState(pv: PlayerView): GameStateView {
 	return {
@@ -42,6 +43,17 @@ export class OnlineController implements PlayController {
 	#role = $state<OnlineRole>('player');
 	#setup = $state<PlaySetup>(DEFAULT_SETUP);
 	#baseUrl: string | null = null;
+	#updating = $state(false);
+	#resender = new PausedResender(
+		(msg) => this.#ws?.send(msg),
+		(updating) => (this.#updating = updating)
+	);
+
+	/** True while the server is pausing for an update; the last action is
+	 *  resent automatically once it resumes. */
+	get updating() {
+		return this.#updating;
+	}
 
 	/** HTTP base of the connected server (for REST calls like replays). */
 	get baseUrl() {
@@ -118,6 +130,7 @@ export class OnlineController implements PlayController {
 	}
 
 	disconnect() {
+		this.#resender.dispose();
 		this.#ws?.dispose();
 		this.#ws = null;
 		this.#status = 'closed';
@@ -142,9 +155,14 @@ export class OnlineController implements PlayController {
 			case 'ActionApplied':
 			case 'BotAction':
 			case 'TimeoutAction':
+				this.#resender.settled();
 				this.#gameState = playerViewToGameState(msg.state);
 				break;
+			case 'Paused':
+				this.#resender.paused(msg.retry_after_ms);
+				break;
 			case 'Error':
+				this.#resender.settled();
 				this.#error = `${msg.code}: ${msg.message}`;
 				break;
 			case 'Kicked':
@@ -159,7 +177,7 @@ export class OnlineController implements PlayController {
 	// ─── PlayController (interactive surface) ────────────────────────────
 
 	async commitAction(action: PlayerAction) {
-		this.#ws?.send({ type: 'Action', action });
+		this.#resender.send({ type: 'Action', action });
 	}
 
 	async stepBot() {
@@ -201,7 +219,7 @@ export class OnlineController implements PlayController {
 		this.#ws?.send({ type: 'SetTurnTimer', secs });
 	}
 	startGame() {
-		this.#ws?.send({ type: 'StartGame' });
+		this.#resender.send({ type: 'StartGame' });
 	}
 	returnToLobby() {
 		this.#ws?.send({ type: 'ReturnToLobby' });
