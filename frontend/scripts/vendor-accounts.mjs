@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const REPO = 'https://github.com/dantebarbieri/game-accounts';
-export const REV = '046033f3fc8c4b7a8640135770fc732cda00c2ff';
+export const REV = 'db6072ac750beac9e73cba0be7e43c0a81fa6f69';
 const PACKAGES = ['client'];
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');

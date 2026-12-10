@@ -49,7 +49,7 @@ importers:
 packages:
 
   '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.1.0.tgz':
-    resolution: {integrity: sha512-NstL+UALtDCS8NvUF7BccTh01p6sxQrabG1OFGHFG2H7vaiQWRgWVvRNHOOsFo1M5IHOrXU5DSdOjRhrk4qVKQ==, tarball: file:vendor/danteb-accounts-client-0.1.0.tgz}
+    resolution: {integrity: sha512-Pj5axVphncNi5g+Tn8SzbwirIs23MH7P+MOLd0v1d9crkh5rRIGotR8UsQOxXG3ZMMsbr2MdWPAjW/zpmpVpjQ==, tarball: file:vendor/danteb-accounts-client-0.1.0.tgz}
     version: 0.1.0
 
   '@jridgewell/gen-mapping@0.3.13':
