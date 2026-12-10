@@ -2,6 +2,7 @@
 name = "sorry-server"
 version = "0.1.0"
 edition = "2024"
+default-run = "sorry-server"
 
 [dependencies]
 sorry-core = { path = "../sorry-core" }
@@ -18,6 +19,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
+sha2 = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4", version = "0.1.0" }
 game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4", version = "0.1.0" }

@@ -2313,6 +2313,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "sorry-core",
  "tempfile",
  "tokio",

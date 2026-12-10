@@ -1,13 +1,13 @@
 {
   "game": "sorry",
   "bots": [
-    { "strategy": "Random", "version": "1", "name": "RandomBot", "description": "Picks a legal move uniformly at random." },
-    { "strategy": "Greedy", "version": "1", "name": "GreedyBot", "description": "Always moves closest to Home." },
-    { "strategy": "Not Sorry", "version": "1", "name": "NotSorryBot", "description": "Gets pawns out of Start first, then plays greedily." },
-    { "strategy": "Survivor", "version": "1", "name": "SurvivorBot", "description": "Attacks whoever is leading." },
-    { "strategy": "Reverse", "version": "1", "name": "ReverseBot", "description": "Parks a pawn near Start and waits for a 4 or 10 to shortcut Home." },
-    { "strategy": "Teleporter", "version": "1", "name": "TeleporterBot", "description": "Takes every 11-swap it can." },
-    { "strategy": "Sidekick", "version": "1", "name": "SidekickBot", "description": "Piles on whoever was just bumped." },
-    { "strategy": "Loser", "version": "1", "name": "LoserBot", "description": "Plays to lose; a control for the others." }
+    {"strategy": "Random", "version": "1", "name": "RandomBot", "description": "Picks a legal move uniformly at random.", "ratings": {"sorry:ffa4-playout": {"mu": 16.166, "sigma": 0.5, "display": 1147, "rd": 20}}},
+    {"strategy": "Greedy", "version": "1", "name": "GreedyBot", "description": "Always moves closest to Home.", "ratings": {"sorry:ffa4-playout": {"mu": 25.0, "sigma": 0.5, "display": 1500, "rd": 20}}},
+    {"strategy": "Not Sorry", "version": "1", "name": "NotSorryBot", "description": "Gets pawns out of Start first, then plays greedily.", "ratings": {"sorry:ffa4-playout": {"mu": 24.9684, "sigma": 0.5, "display": 1499, "rd": 20}}},
+    {"strategy": "Survivor", "version": "1", "name": "SurvivorBot", "description": "Attacks whoever is leading.", "ratings": {"sorry:ffa4-playout": {"mu": 22.0507, "sigma": 0.5, "display": 1382, "rd": 20}}},
+    {"strategy": "Reverse", "version": "1", "name": "ReverseBot", "description": "Parks a pawn near Start and waits for a 4 or 10 to shortcut Home.", "ratings": {"sorry:ffa4-playout": {"mu": 21.0071, "sigma": 0.5, "display": 1340, "rd": 20}}},
+    {"strategy": "Teleporter", "version": "1", "name": "TeleporterBot", "description": "Takes every 11-swap it can.", "ratings": {"sorry:ffa4-playout": {"mu": 23.3409, "sigma": 0.5, "display": 1434, "rd": 20}}},
+    {"strategy": "Sidekick", "version": "1", "name": "SidekickBot", "description": "Piles on whoever was just bumped.", "ratings": {"sorry:ffa4-playout": {"mu": 22.9491, "sigma": 0.5, "display": 1418, "rd": 20}}},
+    {"strategy": "Loser", "version": "1", "name": "LoserBot", "description": "Plays to lose; a control for the others.", "ratings": {"sorry:ffa4-playout": {"mu": 10.3003, "sigma": 0.5, "display": 912, "rd": 20}}}
   ]
 }

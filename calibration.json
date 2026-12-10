@@ -1,0 +1,388 @@
+{
+  "format_version": 1,
+  "algo_version": "skillratings-0.29.3/adapter-1",
+  "pool": "sorry:ffa4-playout",
+  "engine_build": "sorry-server/0.1.0",
+  "rules_version": "2",
+  "fitting_games": 160000,
+  "held_out_games": 2000,
+  "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "held_out_seed": 1000,
+  "spec": {
+    "model": "weng_lin",
+    "parameters": [
+      {
+        "id": "Random",
+        "kind": "bot"
+      },
+      {
+        "id": "Greedy",
+        "kind": "bot"
+      },
+      {
+        "id": "Not Sorry",
+        "kind": "bot"
+      },
+      {
+        "id": "Survivor",
+        "kind": "bot"
+      },
+      {
+        "id": "Reverse",
+        "kind": "bot"
+      },
+      {
+        "id": "Teleporter",
+        "kind": "bot"
+      },
+      {
+        "id": "Sidekick",
+        "kind": "bot"
+      },
+      {
+        "id": "Loser",
+        "kind": "bot"
+      }
+    ],
+    "anchor": 1
+  },
+  "fit": {
+    "estimates": [
+      {
+        "id": "Random",
+        "kind": "bot",
+        "latent": 16.165996574368855,
+        "standard_error": 0.028023503840697954,
+        "interval_95": [
+          16.111070506841088,
+          16.22092264189662
+        ],
+        "fixed_uncertainty": 0.5
+      },
+      {
+        "id": "Greedy",
+        "kind": "bot",
+        "latent": 25.0,
+        "standard_error": 0.0,
+        "interval_95": [
+          25.0,
+          25.0
+        ],
+        "fixed_uncertainty": 0.5
+      },
+      {
+        "id": "Not Sorry",
+        "kind": "bot",
+        "latent": 24.96840928310618,
+        "standard_error": 0.026280558353416205,
+        "interval_95": [
+          24.916899388733484,
+          25.019919177478876
+        ],
+        "fixed_uncertainty": 0.5
+      },
+      {
+        "id": "Survivor",
+        "kind": "bot",
+        "latent": 22.05073447434426,
+        "standard_error": 0.026056435818090685,
+        "interval_95": [
+          21.999663860140803,
+          22.101805088547717
+        ],
+        "fixed_uncertainty": 0.5
+      },
+      {
+        "id": "Reverse",
+        "kind": "bot",
+        "latent": 21.007145846317716,
+        "standard_error": 0.02619701288164123,
+        "interval_95": [
+          20.9557997010697,
+          21.05849199156573
+        ],
+        "fixed_uncertainty": 0.5
+      },
+      {
+        "id": "Teleporter",
+        "kind": "bot",
+        "latent": 23.34086135299318,
+        "standard_error": 0.026093437172947716,
+        "interval_95": [
+          23.2897182161342,
+          23.39200448985216
+        ],
+        "fixed_uncertainty": 0.5
+      },
+      {
+        "id": "Sidekick",
+        "kind": "bot",
+        "latent": 22.949093408027288,
+        "standard_error": 0.02605639376645711,
+        "interval_95": [
+          22.898022876245033,
+          23.000163939809543
+        ],
+        "fixed_uncertainty": 0.5
+      },
+      {
+        "id": "Loser",
+        "kind": "bot",
+        "latent": 10.3002558607347,
+        "standard_error": 0.033483965536365776,
+        "interval_95": [
+          10.234627288283422,
+          10.365884433185977
+        ],
+        "fixed_uncertainty": 0.5
+      }
+    ],
+    "iterations": 6,
+    "penalized_log_likelihood": -955520.8429782668
+  },
+  "excluded_strategies": [],
+  "win_rates": [
+    {
+      "parameter_id": "Random",
+      "games": 2033,
+      "wins": 221.0
+    },
+    {
+      "parameter_id": "Greedy",
+      "games": 1971,
+      "wins": 756.0
+    },
+    {
+      "parameter_id": "Not Sorry",
+      "games": 2000,
+      "wins": 752.0
+    },
+    {
+      "parameter_id": "Survivor",
+      "games": 1971,
+      "wins": 507.0
+    },
+    {
+      "parameter_id": "Reverse",
+      "games": 2021,
+      "wins": 500.0
+    },
+    {
+      "parameter_id": "Teleporter",
+      "games": 1987,
+      "wins": 629.0
+    },
+    {
+      "parameter_id": "Sidekick",
+      "games": 1990,
+      "wins": 572.0
+    },
+    {
+      "parameter_id": "Loser",
+      "games": 2027,
+      "wins": 63.0
+    }
+  ],
+  "acceptance": {
+    "held_out_cells": [
+      {
+        "id": "Random",
+        "games": 807,
+        "observed": 0.3023255813953488,
+        "predicted": 0.3038164490214307
+      },
+      {
+        "id": "Greedy",
+        "games": 846,
+        "observed": 0.6805194805194805,
+        "predicted": 0.665392137662329
+      },
+      {
+        "id": "Not Sorry",
+        "games": 797,
+        "observed": 0.6459724950884086,
+        "predicted": 0.6646149253144696
+      },
+      {
+        "id": "Survivor",
+        "games": 849,
+        "observed": 0.5437361008154188,
+        "predicted": 0.5371053580727324
+      },
+      {
+        "id": "Reverse",
+        "games": 872,
+        "observed": 0.5139949109414759,
+        "predicted": 0.5010302265386852
+      },
+      {
+        "id": "Teleporter",
+        "games": 824,
+        "observed": 0.6144116519739363,
+        "predicted": 0.5981412327176105
+      },
+      {
+        "id": "Sidekick",
+        "games": 835,
+        "observed": 0.5570724307925673,
+        "predicted": 0.5832902845991457
+      },
+      {
+        "id": "Loser",
+        "games": 799,
+        "observed": 0.11976284584980237,
+        "predicted": 0.1262488169845829
+      }
+    ],
+    "held_out_log_loss": 0.5700108945372335,
+    "equal_strength_log_loss": 0.6931471805599453,
+    "probe": {
+      "parameter_id": "Not Sorry",
+      "games": 400,
+      "final_display": 1476.554111346346,
+      "fitted_display": 1498.736371324247,
+      "final_rd": 33.658666546610576
+    },
+    "synthetic_recovery": [
+      {
+        "parameter_id": "Random",
+        "truth": 16.165996574368855,
+        "fitted": 16.139763708563997,
+        "standard_error": 0.028151067944573244
+      },
+      {
+        "parameter_id": "Greedy",
+        "truth": 25.0,
+        "fitted": 25.0,
+        "standard_error": 0.0
+      },
+      {
+        "parameter_id": "Not Sorry",
+        "truth": 24.96840928310618,
+        "fitted": 24.954570557302993,
+        "standard_error": 0.02630192010570357
+      },
+      {
+        "parameter_id": "Survivor",
+        "truth": 22.05073447434426,
+        "fitted": 22.05076389942353,
+        "standard_error": 0.02610261933575324
+      },
+      {
+        "parameter_id": "Reverse",
+        "truth": 21.007145846317716,
+        "fitted": 20.99688791842994,
+        "standard_error": 0.02621758954022111
+      },
+      {
+        "parameter_id": "Teleporter",
+        "truth": 23.34086135299318,
+        "fitted": 23.303447513699183,
+        "standard_error": 0.026114510492258377
+      },
+      {
+        "parameter_id": "Sidekick",
+        "truth": 22.949093408027288,
+        "fitted": 22.935449637505425,
+        "standard_error": 0.02609099287775121
+      },
+      {
+        "parameter_id": "Loser",
+        "truth": 10.3002558607347,
+        "fitted": 10.270715747847603,
+        "standard_error": 0.03362744922274963
+      }
+    ],
+    "golden_games": 500,
+    "golden_sha256": "02e846ca4368cb783f9c4d8b5cb8a9720c0d5014c6ad8d8a3f40a0fcec3d6603",
+    "repeated_golden_sha256": "02e846ca4368cb783f9c4d8b5cb8a9720c0d5014c6ad8d8a3f40a0fcec3d6603",
+    "seed_spreads": [
+      {
+        "parameter_id": "Random",
+        "estimates": [
+          16.204436616314297,
+          16.18995960223845,
+          16.203195317608017,
+          16.013286557871826,
+          16.21758674815402
+        ]
+      },
+      {
+        "parameter_id": "Greedy",
+        "estimates": [
+          25.0,
+          25.0,
+          25.0,
+          25.0,
+          25.0
+        ]
+      },
+      {
+        "parameter_id": "Not Sorry",
+        "estimates": [
+          25.088680220136897,
+          24.931733653790406,
+          25.02079966772275,
+          24.764434516384547,
+          25.036180760732652
+        ]
+      },
+      {
+        "parameter_id": "Survivor",
+        "estimates": [
+          22.078391379197885,
+          22.093919084803517,
+          22.208569986076316,
+          21.89311631220542,
+          21.977941502607358
+        ]
+      },
+      {
+        "parameter_id": "Reverse",
+        "estimates": [
+          21.057802246124123,
+          21.089977910566958,
+          21.09388271802424,
+          20.786812148239715,
+          21.00495357355975
+        ]
+      },
+      {
+        "parameter_id": "Teleporter",
+        "estimates": [
+          23.311633105625887,
+          23.433179083630517,
+          23.395000525116338,
+          23.208464099507225,
+          23.354689773283976
+        ]
+      },
+      {
+        "parameter_id": "Sidekick",
+        "estimates": [
+          23.048520814449116,
+          22.92768313348646,
+          23.048592553858157,
+          22.760265495929737,
+          22.958312448481838
+        ]
+      },
+      {
+        "parameter_id": "Loser",
+        "estimates": [
+          10.21064805586256,
+          10.433799446666077,
+          10.315443622696495,
+          10.328185151624616,
+          10.205240472538462
+        ]
+      }
+    ]
+  }
+}
