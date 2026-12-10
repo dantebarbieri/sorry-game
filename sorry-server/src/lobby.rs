@@ -14,6 +14,10 @@ const ROOM_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_LEN: usize = 6;
 const LOBBY_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
+/// `create_room` error while the server is quiesced for a deploy; the HTTP
+/// layer maps it to 503.
+pub const UPDATING: &str = "updating";
+
 /// Who a session token authenticates as inside a room.
 #[derive(Debug, Clone)]
 pub enum SessionRef {
@@ -79,6 +83,9 @@ impl Lobby {
         }
         if self.rooms.len() >= self.max_rooms {
             return Err("Server is at maximum room capacity".to_string());
+        }
+        if self.store.is_paused() {
+            return Err(UPDATING.to_string());
         }
 
         let code = self.generate_code();
@@ -181,10 +188,32 @@ impl Lobby {
         self.rooms.get(code).map(|entry| entry.clone())
     }
 
+    /// Lift the quiesce (optionally only generation `generation`) and credit
+    /// its duration to every room's timers. Returns the pause length.
+    pub async fn release_quiesce(&self, generation: Option<u64>) -> Option<Duration> {
+        let q = self.store.release(generation)?;
+        let paused = q.since.elapsed().min(q.until.saturating_duration_since(q.since));
+        let rooms: Vec<SharedRoom> = self.rooms.iter().map(|e| e.value().clone()).collect();
+        for room in rooms {
+            let mut guard = room.lock().await;
+            guard.credit_pause(paused);
+            // Push fresh deadlines so client countdowns resume correctly.
+            if guard.phase == RoomPhase::InGame {
+                guard.broadcast_game_state();
+            }
+        }
+        Some(paused)
+    }
+
     /// Remove rooms that have been idle past the configured thresholds.
     /// Uses `try_lock` to skip rooms in active use — we'd rather reap next
     /// pass than block the cleanup task on an in-flight handler.
     pub fn cleanup_stale_rooms(&self, game_over_timeout: Duration, disconnect_timeout: Duration) {
+        // Reap clocks are paused during a deploy quiesce (and credited on
+        // release), so nothing is reaped while paused.
+        if self.store.is_paused() {
+            return;
+        }
         let now = Instant::now();
         let mut to_remove = Vec::new();
 

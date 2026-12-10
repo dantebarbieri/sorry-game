@@ -3,6 +3,7 @@
 //! The binary in `main.rs` is a thin bootstrap; everything testable lives
 //! here so integration tests can import and spin up a server in-process.
 
+pub mod admin;
 pub mod lobby;
 pub mod messages;
 pub mod resume;
@@ -79,7 +80,13 @@ async fn create_room(
     let (code, token, player_index) = state
         .lobby
         .create_room(req.player_name, req.num_players, req.rules)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+        .map_err(|e| {
+            if e == lobby::UPDATING {
+                (StatusCode::SERVICE_UNAVAILABLE, e)
+            } else {
+                (StatusCode::BAD_REQUEST, e)
+            }
+        })?;
     Ok(Json(CreateRoomResponse {
         room_code: code,
         session_token: token.to_string(),

@@ -32,6 +32,12 @@ struct Args {
     /// in-memory ledger is used. Also reads `STATE_DIR`.
     #[arg(long, env = "STATE_DIR")]
     state_dir: Option<std::path::PathBuf>,
+
+    /// Container-local admin listener for the deploy quiesce barrier
+    /// (`game-admin quiesce|release`). Empty disables it. Also reads
+    /// `ADMIN_ADDR`.
+    #[arg(long, env = "ADMIN_ADDR", default_value = sorry_server::admin::DEFAULT_ADMIN_ADDR)]
+    admin_addr: String,
 }
 
 #[tokio::main]
@@ -85,6 +91,21 @@ async fn main() {
     };
 
     let app = build_app(app_state.clone(), cors_origin);
+
+    if !args.admin_addr.is_empty() {
+        match tokio::net::TcpListener::bind(&args.admin_addr).await {
+            Ok(admin_listener) => {
+                tracing::info!("Admin listener on {}", args.admin_addr);
+                let admin = sorry_server::admin::admin_router(app_state.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = axum::serve(admin_listener, admin).await {
+                        tracing::error!("Admin listener failed: {e}");
+                    }
+                });
+            }
+            Err(e) => tracing::error!("Failed to bind admin listener {}: {e}", args.admin_addr),
+        }
+    }
 
     let addr = format!("0.0.0.0:{}", args.port);
     tracing::info!("Starting sorry-server on {addr}");

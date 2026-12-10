@@ -8,7 +8,8 @@ use tokio::sync::broadcast;
 use crate::AppState;
 use crate::lobby::SessionRef;
 use crate::messages::{ClientMessage, ServerMessage};
-use crate::room::{BroadcastTarget, RoomPhase, SharedRoom};
+use crate::room::{BroadcastTarget, PAUSED, RoomPhase, SharedRoom};
+use crate::store::PAUSED_RETRY_MS;
 
 const DISCONNECT_AUTO_KICK_SECS: u64 = 60;
 const SPECTATOR_AUTO_KICK_SECS: u64 = 300;
@@ -455,6 +456,7 @@ async fn handle_player_message(
                     }
                     PlayerOutcome::Nothing
                 }
+                Err(e) if e == PAUSED => PlayerOutcome::Reply(paused_msg()),
                 Err(e) => PlayerOutcome::Reply(err("start_error", e)),
             }
         }
@@ -474,6 +476,7 @@ async fn handle_player_message(
                     }
                     PlayerOutcome::Nothing
                 }
+                Err(e) if e == PAUSED => PlayerOutcome::Reply(paused_msg()),
                 Err(e) => PlayerOutcome::Reply(err("action_error", e)),
             }
         }
@@ -606,10 +609,21 @@ fn err(code: &str, message: String) -> ServerMessage {
     }
 }
 
+fn paused_msg() -> ServerMessage {
+    ServerMessage::Paused {
+        retry_after_ms: PAUSED_RETRY_MS,
+    }
+}
+
 fn schedule_spectator_cleanup(state: AppState, room: SharedRoom) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(SPECTATOR_AUTO_KICK_SECS)).await;
         let mut room_guard = room.lock().await;
+        while room_guard.is_paused() {
+            drop(room_guard);
+            tokio::time::sleep(Duration::from_millis(PAUSED_RETRY_MS)).await;
+            room_guard = room.lock().await;
+        }
         let expired = room_guard
             .auto_kick_disconnected_spectators(Duration::from_secs(SPECTATOR_AUTO_KICK_SECS));
         for t in &expired {
@@ -623,43 +637,75 @@ fn schedule_spectator_cleanup(state: AppState, room: SharedRoom) {
 
 /// Watch the current human player's turn. If they exceed the timer, apply a
 /// random action on their behalf and continue the flow (bot turn loop or the
-/// next human's timer).
+/// next human's timer). The timer freezes while the server is quiesced and
+/// resumes with its remaining time; the task exits once the turn moves on.
 fn schedule_turn_timeout(room: SharedRoom) {
     tokio::spawn(async move {
-        let timer_secs = {
+        let epoch = {
             let room_guard = room.lock().await;
-            match room_guard.turn_timer_secs {
-                Some(s) => s,
-                None => return,
+            if room_guard.turn_timer_secs.is_none() {
+                return;
             }
+            room_guard.turn_epoch
         };
-        // +1s buffer absorbs scheduler jitter.
-        tokio::time::sleep(Duration::from_secs(timer_secs + 1)).await;
-
-        let mut room_guard = room.lock().await;
-        match room_guard.check_turn_timeout() {
-            Ok(Some((player, action))) => {
-                room_guard.broadcast_timeout_action(player, &action);
-                if room_guard.is_current_player_bot() {
-                    drop(room_guard);
-                    let room_clone = room.clone();
-                    tokio::spawn(async move { run_bot_turns(room_clone).await });
+        loop {
+            let wait = {
+                let room_guard = room.lock().await;
+                if room_guard.turn_epoch != epoch {
+                    return;
+                }
+                if room_guard.is_paused() {
+                    Some(Duration::from_millis(PAUSED_RETRY_MS))
                 } else {
-                    drop(room_guard);
-                    schedule_turn_timeout(room.clone());
+                    match room_guard.turn_remaining() {
+                        None => return,
+                        Some(left) if left.is_zero() => None,
+                        // +50ms absorbs scheduler jitter.
+                        Some(left) => Some(left + Duration::from_millis(50)),
+                    }
+                }
+            };
+            if let Some(wait) = wait {
+                tokio::time::sleep(wait).await;
+                continue;
+            }
+
+            let mut room_guard = room.lock().await;
+            if room_guard.turn_epoch != epoch {
+                return;
+            }
+            match room_guard.check_turn_timeout() {
+                Ok(Some((player, action))) => {
+                    room_guard.broadcast_timeout_action(player, &action);
+                    if room_guard.is_current_player_bot() {
+                        drop(room_guard);
+                        let room_clone = room.clone();
+                        tokio::spawn(async move { run_bot_turns(room_clone).await });
+                    } else {
+                        drop(room_guard);
+                        schedule_turn_timeout(room.clone());
+                    }
+                    return;
+                }
+                Ok(None) => {}
+                Err(e) if e == PAUSED => {}
+                Err(e) => {
+                    tracing::error!("Turn timeout check failed: {e}");
+                    return;
                 }
             }
-            Ok(None) => {}
-            Err(e) => tracing::error!("Turn timeout check failed: {e}"),
         }
     });
 }
 
 /// Drive consecutive bot turns with a short visual delay. Stops on a human
-/// turn (scheduling the timer) or on game over.
+/// turn (scheduling the timer) or on game over. While the server is
+/// quiesced, bot moves are refused and retried after the pause.
 async fn run_bot_turns(room: SharedRoom) {
+    let mut delay = Duration::from_millis(BOT_TURN_DELAY_MS);
     loop {
-        tokio::time::sleep(Duration::from_millis(BOT_TURN_DELAY_MS)).await;
+        tokio::time::sleep(delay).await;
+        delay = Duration::from_millis(BOT_TURN_DELAY_MS);
         let mut room_guard = room.lock().await;
         if !room_guard.is_current_player_bot() {
             drop(room_guard);
@@ -669,6 +715,9 @@ async fn run_bot_turns(room: SharedRoom) {
         match room_guard.apply_bot_action() {
             Ok((bot_player, action)) => {
                 room_guard.broadcast_action(bot_player, &action, true);
+            }
+            Err(e) if e == PAUSED => {
+                delay = Duration::from_millis(PAUSED_RETRY_MS);
             }
             Err(e) => {
                 tracing::error!("Bot action failed: {e}");

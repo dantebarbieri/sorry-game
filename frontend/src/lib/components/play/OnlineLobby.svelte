@@ -390,6 +390,9 @@
 			{/if}
 		</section>
 
+		{#if controller.updating}
+			<p class="connecting" role="status">Updating… starting automatically in a moment</p>
+		{/if}
 		{#if controller.error}
 			<p class="err">{controller.error}</p>
 		{/if}

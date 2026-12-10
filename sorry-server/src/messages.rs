@@ -74,6 +74,11 @@ pub enum ServerMessage {
         code: String,
         message: String,
     },
+    /// The server is quiesced for a deploy; nothing was committed. Resend
+    /// the same message after `retry_after_ms`.
+    Paused {
+        retry_after_ms: u64,
+    },
     Pong,
 }
 
