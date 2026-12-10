@@ -9,7 +9,7 @@
 //! With `STATE_DIR` set the database lives at `STATE_DIR/game.db` (WAL,
 //! `synchronous=FULL`). Without it an in-memory database is used: replays
 //! still work for the life of the process but nothing survives a restart,
-//! matching the server's historical behaviour.
+//! matching the server's historical behavior.
 
 use std::path::Path;
 use std::sync::Mutex;

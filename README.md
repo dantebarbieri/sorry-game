@@ -98,7 +98,7 @@ Server environment (read at startup; a partial config is a startup error):
 | `ACCOUNTS_CREDENTIAL_FILE` | Path to the game's service credential (a mounted secret). |
 | `STATE_DIR` | Durable state directory; the accounts outbox shares `STATE_DIR/game.db`. |
 
-Behaviour when enabled:
+Behavior when enabled:
 
 - Signed-in players (guest or full) get seats bound to their account; reconnects send a `Hello` with a fresh game token, and revoked sessions are closed with code 4401.
 - A game is reported as **casual** when every seat has an account (bots use bot accounts) and the rules are Play Out with 4 seats.
