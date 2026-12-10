@@ -41,6 +41,10 @@ export interface RoomLobbyState {
 	last_winners: number[];
 	/** Ledger ref of the last finished game; see `fetchReplayBundle`. */
 	last_replay_ref?: string;
+	/** Host asked for a rated game (accounts mode only). */
+	rated?: boolean;
+	/** How the current/last game reports to accounts. */
+	ledger?: 'rated' | 'casual';
 }
 
 /** Server-authoritative per-player view. Shape matches `PlayerView` in
@@ -68,6 +72,8 @@ export type ClientMessage =
 	| { type: 'ReturnToLobby' }
 	| { type: 'TakeSlot'; slot: number }
 	| { type: 'BecomeSpectator' }
+	| { type: 'SetRated'; rated: boolean }
+	| { type: 'Hello'; token: string }
 	| { type: 'Ping' };
 
 export type ServerMessage =
@@ -105,6 +111,16 @@ export type WsStatus = 'connecting' | 'open' | 'closed' | 'error';
  *  rather than backing off. */
 export const CLOSE_SERVICE_RESTART = 1012;
 
+/** Account-bound seat rejected the Hello (wrong account / bad token). */
+export const CLOSE_POLICY = 1008;
+/** Accounts session revoked (signed out elsewhere, banned, …). */
+export const CLOSE_REVOKED = 4401;
+
+/** Closes that reconnecting can't fix; the user has to sign in again. */
+export function isAuthClose(code: number): boolean {
+	return code === CLOSE_POLICY || code === CLOSE_REVOKED;
+}
+
 /** Delay before reconnect attempt number `attempt + 1`. */
 export function reconnectDelayMs(closeCode: number, attempt: number): number {
 	if (closeCode === CLOSE_SERVICE_RESTART) return 750 + Math.floor(Math.random() * 500);
@@ -117,6 +133,11 @@ export interface WsClientOptions {
 	onStatusChange?: (status: WsStatus) => void;
 	/** Ms between `Ping` frames. Set to 0 to disable. */
 	heartbeatMs?: number;
+	/** Accounts game token for account-bound seats, sent as a `Hello`
+	 *  first frame on every (re)connect. Return null to skip. */
+	helloToken?: () => Promise<string | null>;
+	/** Socket closed for an auth reason ({@link isAuthClose}); no reconnect. */
+	onAuthClose?: (code: number, reason: string) => void;
 }
 
 /** Thin WebSocket wrapper with exponential-backoff reconnect + heartbeat. */
@@ -129,12 +150,16 @@ export class RoomWsClient {
 	#heartbeat: ReturnType<typeof setInterval> | null = null;
 	#reconnectAttempt = 0;
 	#disposed = false;
+	#helloToken: WsClientOptions['helloToken'];
+	#onAuthClose: WsClientOptions['onAuthClose'];
 
 	constructor(opts: WsClientOptions) {
 		this.#url = opts.url;
 		this.#onMessage = opts.onMessage;
 		this.#onStatus = opts.onStatusChange;
 		this.#heartbeatMs = opts.heartbeatMs ?? 15_000;
+		this.#helloToken = opts.helloToken;
+		this.#onAuthClose = opts.onAuthClose;
 	}
 
 	connect() {
@@ -142,7 +167,12 @@ export class RoomWsClient {
 		this.#onStatus?.('connecting');
 		const sock = new WebSocket(this.#url);
 		this.#sock = sock;
-		sock.onopen = () => {
+		sock.onopen = async () => {
+			if (this.#helloToken) {
+				const token = await this.#helloToken().catch(() => null);
+				if (sock.readyState !== WebSocket.OPEN) return;
+				if (token) sock.send(JSON.stringify({ type: 'Hello', token } satisfies ClientMessage));
+			}
 			this.#reconnectAttempt = 0;
 			this.#onStatus?.('open');
 			this.#startHeartbeat();
@@ -160,7 +190,10 @@ export class RoomWsClient {
 			this.#stopHeartbeat();
 			this.#sock = null;
 			this.#onStatus?.('closed');
-			if (!this.#disposed) {
+			if (!this.#disposed && isAuthClose(ev.code)) {
+				this.#disposed = true;
+				this.#onAuthClose?.(ev.code, ev.reason);
+			} else if (!this.#disposed) {
 				const delay = reconnectDelayMs(ev.code, this.#reconnectAttempt);
 				if (ev.code !== CLOSE_SERVICE_RESTART) this.#reconnectAttempt++;
 				setTimeout(() => this.connect(), delay);

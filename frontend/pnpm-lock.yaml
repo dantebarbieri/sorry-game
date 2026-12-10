@@ -4,10 +4,19 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@danteb/accounts-client': file:vendor/danteb-accounts-client-0.1.0.tgz
+
 importers:
 
   .:
     dependencies:
+      '@danteb/accounts-client':
+        specifier: file:vendor/danteb-accounts-client-0.1.0.tgz
+        version: file:vendor/danteb-accounts-client-0.1.0.tgz
+      '@danteb/accounts-svelte':
+        specifier: file:vendor/danteb-accounts-svelte-0.1.0.tgz
+        version: file:vendor/danteb-accounts-svelte-0.1.0.tgz(svelte@5.60.2)
       three:
         specifier: ^0.170.0
         version: 0.170.0
@@ -41,6 +50,16 @@ importers:
         version: 5.1.2(vite@8.4.2)
 
 packages:
+
+  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.1.0.tgz':
+    resolution: {integrity: sha512-Y6TVjVJYHaqUTLMVZ803Lxp9r3ED1a9X5o7Ps28TRYM2v2w2d/l2FA+HW5xfXcfkuPt3i3wMhWXJ8rHCcC0kiw==, tarball: file:vendor/danteb-accounts-client-0.1.0.tgz}
+    version: 0.1.0
+
+  '@danteb/accounts-svelte@file:vendor/danteb-accounts-svelte-0.1.0.tgz':
+    resolution: {integrity: sha512-A3iaV7dKuchL5CY4oR6nRoPZ+Yn/ulg+VdR3elkUsumvaG8AnBdL+ttsJgVN64J0gtvNqzLOp9HYiBJ+tmhULw==, tarball: file:vendor/danteb-accounts-svelte-0.1.0.tgz}
+    version: 0.1.0
+    peerDependencies:
+      svelte: '>=5'
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -602,6 +621,13 @@ packages:
     resolution: {integrity: sha512-B58NGBEoc8Y9MWWCQGl/gq9xBCe4IiKM0a2x7GZdQKOW5Exr8S1W24J6OgM1njK8xCRGvAJIL/MxXHf6SkmQKQ==}
 
 snapshots:
+
+  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.1.0.tgz': {}
+
+  '@danteb/accounts-svelte@file:vendor/danteb-accounts-svelte-0.1.0.tgz(svelte@5.60.2)':
+    dependencies:
+      '@danteb/accounts-client': file:vendor/danteb-accounts-client-0.1.0.tgz
+      svelte: 5.60.2
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

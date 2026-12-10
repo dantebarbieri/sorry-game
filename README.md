@@ -84,6 +84,39 @@ cd frontend && pnpm check      # svelte-check / TypeScript
 cd frontend && pnpm test       # vitest unit tests for the replay reducer + cursor
 ```
 
+## Shared accounts (optional)
+
+`sorry-server` can integrate with the shared [game-accounts](https://github.com/dantebarbieri/game-accounts) service for sign-in, account-bound seats, game history, and rated games. With `ACCOUNTS_INTERNAL_URL` unset (the default) accounts are fully disabled and online play is anonymous, exactly as before.
+
+Server environment (read at startup; a partial config is a startup error):
+
+| Variable | Purpose |
+|---|---|
+| `ACCOUNTS_INTERNAL_URL` | Internal URL of the accounts service. Setting it enables accounts. |
+| `ACCOUNTS_PUBLIC_URL` | Browser-facing accounts origin (HTTPS), advertised in `/api/meta`. |
+| `ACCOUNTS_GAME_ID` | Game id registered with accounts (`sorry`). |
+| `ACCOUNTS_CREDENTIAL_FILE` | Path to the game's service credential (a mounted secret). |
+| `STATE_DIR` | Durable state directory; the accounts outbox shares `STATE_DIR/game.db`. |
+
+Behaviour when enabled:
+
+- Signed-in players (guest or full) get seats bound to their account; reconnects send a `Hello` with a fresh game token, and revoked sessions are closed with code 4401.
+- A game is reported as **casual** when every seat has an account (bots use bot accounts) and the rules are Play Out with 4 seats.
+- The host can mark a game **rated** (pool `sorry:ffa4-playout`): Play Out, 4 seats, a turn timer, and exactly one full (non-guest) account against bots. A rated player disconnected on their turn for 2 minutes forfeits; a bot finishes their seat.
+- Bot accounts come from [`bots.json`](bots.json): register them with `accounts-admin bots sync --manifest bots.json`.
+
+### Vendored accounts packages
+
+The browser packages `@danteb/accounts-client` and `@danteb/accounts-svelte` aren't published to npm. They're built from a pinned game-accounts commit and committed as tarballs in `frontend/vendor/`, referenced from `package.json` via `file:` (with a pnpm override so the svelte package resolves the same client). CI and Docker need nothing beyond `pnpm install --frozen-lockfile`. To bump them, edit `REV` in `frontend/scripts/vendor-accounts.mjs`, then:
+
+```bash
+cd frontend
+node scripts/vendor-accounts.mjs   # clones, builds, and packs into vendor/
+pnpm install                       # refresh pnpm-lock.yaml integrity
+```
+
+Bump the Rust `game-accounts` git `rev` in `sorry-server/Cargo.toml` to the same commit.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

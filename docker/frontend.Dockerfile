@@ -29,6 +29,8 @@ RUN corepack enable
 WORKDIR /app
 
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
+# Vendored @danteb/accounts-* tarballs (see frontend/scripts/vendor-accounts.mjs).
+COPY frontend/vendor/ vendor/
 RUN --mount=type=cache,target=/pnpm/store \
     pnpm install --frozen-lockfile
 
