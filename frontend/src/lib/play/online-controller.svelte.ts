@@ -228,10 +228,6 @@ export class OnlineController implements PlayController {
 	setTurnTimer(secs: number | null) {
 		this.#ws?.send({ type: 'SetTurnTimer', secs });
 	}
-	/** Host-only; the server rejects it unless accounts are enabled. */
-	setRated(rated: boolean) {
-		this.#ws?.send({ type: 'SetRated', rated });
-	}
 	startGame() {
 		this.#resender.send({ type: 'StartGame' });
 	}

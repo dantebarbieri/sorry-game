@@ -112,8 +112,6 @@ pub struct Room {
     pub last_replay_ref: Option<String>,
     /// Accounts integration; `None` keeps the anonymous behaviour.
     pub accounts: Option<Arc<Accounts>>,
-    /// Host asked for a rated game (accounts mode only).
-    pub rated: bool,
     /// How the current game reports to the accounts ledger.
     pub ledger: Option<LedgerMode>,
     pub started_at: Option<i64>,
@@ -182,7 +180,6 @@ impl Room {
             game_strategy_names: Vec::new(),
             last_replay_ref: None,
             accounts: None,
-            rated: false,
             ledger: None,
             started_at: None,
             forfeits: Vec::new(),
@@ -478,13 +475,8 @@ impl Room {
         let ledger = if queued.is_some() {
             None
         } else if self.accounts.is_some() {
-            accounts::ledger_mode(
-                self.rated,
-                &self.rules_name,
-                &ledger_seats,
-                self.turn_timer_secs,
-            )?
-            .map(|m| (m, ledger_seats.into_iter().flatten().collect::<Vec<_>>()))
+            accounts::ledger_mode(&self.rules_name, &ledger_seats)
+                .map(|m| (m, ledger_seats.into_iter().flatten().collect::<Vec<_>>()))
         } else {
             None
         };
@@ -814,19 +806,6 @@ impl Room {
         self.phase = RoomPhase::Lobby;
         self.turn_start = None;
         self.restore_forfeited_seats();
-        self.touch();
-        Ok(())
-    }
-
-    /// Host toggles whether the next game is rated (accounts mode only).
-    pub fn set_rated(&mut self, rated: bool) -> Result<(), String> {
-        if self.phase != RoomPhase::Lobby {
-            return Err("Cannot change rated during game".to_string());
-        }
-        if rated && self.accounts.is_none() {
-            return Err("Rated games need accounts".to_string());
-        }
-        self.rated = rated;
         self.touch();
         Ok(())
     }
@@ -1254,7 +1233,6 @@ impl Room {
             turn_timer_secs: self.turn_timer_secs,
             last_winners: self.last_winners.clone(),
             last_replay_ref: self.last_replay_ref.clone(),
-            rated: self.rated,
             ledger: self.ledger,
             queue: self.queue.as_ref().map(|q| q.status.label().to_string()),
         }

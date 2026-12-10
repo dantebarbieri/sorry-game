@@ -14,7 +14,9 @@ use game_accounts::{
 };
 use serde_json::{Value, json};
 use sorry_core::RandomStrategy;
-use sorry_server::accounts::{Accounts, RATED_POOL};
+use game_accounts::protocol::{MatchSource, RoomStart, Seat, TimeControl};
+use sorry_server::accounts::{Accounts, CASUAL_POOL, RATED_POOL, SeatAccount};
+use sorry_server::queue::{CreateRoom, QueuedStart};
 use sorry_server::lobby::Lobby;
 use sorry_server::room::{RoomPhase, SharedRoom};
 use sorry_server::store::{LedgerMode, Store};
@@ -111,27 +113,66 @@ impl Env {
     }
 }
 
-/// Signed-in Alice (seat 0) against three bot accounts, rated, Play Out.
+/// Four signed-in humans (Alice in seat 0) matched into a rated Play Out
+/// room by accounts, opened and started. Rated games are humans only.
 async fn start_rated(env: &Env, lobby: &Lobby) -> (SharedRoom, Uuid) {
-    let token = env.fake.issuer.issue(&env.claims("Alice"));
-    let player = env.accounts.verify(&token).unwrap();
-    let (code, _, _) = lobby
-        .create_room("ignored".into(), 4, Some("PlayOut".into()), Some(&player))
+    let request_id = Uuid::new_v4();
+    let seats: Vec<Seat> = (0..4)
+        .map(|i| Seat {
+            seat: i,
+            account_id: Uuid::new_v4(),
+            bot: false,
+        })
+        .collect();
+    let code = lobby
+        .create_queue_room(CreateRoom {
+            request_id,
+            seats: seats.clone(),
+            pool: RATED_POOL.into(),
+            rules_version: sorry_core::RULES_REV.to_string(),
+            rated: true,
+            time_control: TimeControl::Realtime { turn_secs: 60 },
+            start: RoomStart::OnJoin,
+            join_deadline: None,
+        })
         .unwrap();
     let room = lobby.get_room(&code).unwrap();
-    let local_ref = {
-        let mut g = room.lock().await;
-        assert_eq!(g.players[0].name, "Alice");
-        g.configure_slot(1, "Bot:Greedy").unwrap();
-        g.configure_slot(2, "Bot:Sidekick").unwrap();
-        g.configure_slot(3, "Bot:Random").unwrap();
-        g.turn_timer_secs = Some(60);
-        g.set_rated(true).unwrap();
-        g.start_game().unwrap();
-        assert_eq!(g.ledger, Some(LedgerMode::Rated));
-        g.local_ref.clone().unwrap().parse().unwrap()
-    };
-    (room, local_ref)
+    let mut g = room.lock().await;
+    g.players[0].name = "Alice".into();
+    let q = g.queue.clone().unwrap();
+    assert_eq!(q.mode, LedgerMode::Rated);
+    let accounts: Vec<SeatAccount> = seats
+        .iter()
+        .map(|s| SeatAccount {
+            account_id: s.account_id,
+            bot: false,
+            guest: false,
+        })
+        .collect();
+    let mut open = sorry_server::accounts::open_match(
+        q.local_ref,
+        q.mode,
+        &code,
+        &accounts,
+        g.turn_timer_secs,
+        json!({ "seed": q.seed }),
+    );
+    open.source = MatchSource::Queue;
+    open.request_id = Some(request_id);
+    env.accounts
+        .client
+        .open_queued_match(open, q.join_deadline)
+        .await
+        .unwrap();
+    g.start_game_with(Some(QueuedStart {
+        mode: q.mode,
+        seed: q.seed,
+        local_ref: q.local_ref,
+    }))
+    .unwrap();
+    assert_eq!(g.ledger, Some(LedgerMode::Rated));
+    drop(g);
+    (room, q.local_ref)
 }
 
 async fn step(room: &SharedRoom) -> bool {
@@ -171,8 +212,7 @@ async fn rated_game_reports_open_outcomes_and_result() {
     assert!(m.open.rated);
     assert_eq!(m.open.variant, "PlayOut");
     assert_eq!(m.open.seats.len(), 4);
-    assert!(!m.open.seats[0].bot);
-    assert!(m.open.seats[1..].iter().all(|s| s.bot));
+    assert!(m.open.seats.iter().all(|s| !s.bot), "rated is humans only");
     assert!(!m.outcomes.is_empty());
     assert!(
         m.outcomes
@@ -208,13 +248,8 @@ async fn rated_game_resumes_with_accounts_and_lost_game_is_abandoned() {
     assert_eq!(restored.len(), 1);
     {
         let g = restored[0].lock().await;
-        assert!(g.rated);
         assert_eq!(g.ledger, Some(LedgerMode::Rated));
-        assert!(g.players[0].account.is_some());
-        assert!(
-            g.players[1].account.is_none(),
-            "bot accounts come from the strategy"
-        );
+        assert!(g.players.iter().all(|p| p.account.is_some()));
     }
     let state = Arc::new(AppStateInner::new(lobby));
     resume::recover_ledger(&state, &env.accounts).await;
@@ -346,23 +381,39 @@ async fn rated_reap_waits_for_penalties_and_restarts_grace() {
     ));
 }
 
+/// Humans vs bots never counts for rating: a host room with bots reports
+/// casual at most, and there is no way to ask for rated.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rated_requires_play_out_four_seats_and_bot_accounts() {
+async fn games_with_bots_are_casual() {
     let env = Env::new().await;
     let lobby = env.lobby();
     let token = env.fake.issuer.issue(&env.claims("Alice"));
     let player = env.accounts.verify(&token).unwrap();
     let (code, _, _) = lobby
-        .create_room("x".into(), 4, Some("Standard".into()), Some(&player))
+        .create_room("x".into(), 4, Some("PlayOut".into()), Some(&player))
         .unwrap();
     let room = lobby.get_room(&code).unwrap();
-    let mut g = room.lock().await;
-    for s in 1..4 {
-        g.configure_slot(s, "Bot:Greedy").unwrap();
-    }
-    g.turn_timer_secs = Some(60);
-    g.set_rated(true).unwrap();
-    assert!(g.start_game().unwrap_err().contains("Play Out"));
+    let local_ref: Uuid = {
+        let mut g = room.lock().await;
+        g.configure_slot(1, "Bot:Greedy").unwrap();
+        g.configure_slot(2, "Bot:Sidekick").unwrap();
+        g.configure_slot(3, "Bot:Random").unwrap();
+        g.start_game().unwrap();
+        assert_eq!(g.ledger, Some(LedgerMode::Casual));
+        g.local_ref.clone().unwrap().parse().unwrap()
+    };
+    env.deliver().await;
+    let m = env.fake.match_state(local_ref).unwrap();
+    assert!(!m.open.rated);
+    assert_eq!(m.open.pool, CASUAL_POOL);
+    assert_eq!(m.open.source, MatchSource::Room);
+    // The old host toggle is gone from the protocol.
+    assert!(
+        serde_json::from_value::<sorry_server::messages::ClientMessage>(
+            json!({"type": "SetRated", "rated": true})
+        )
+        .is_err()
+    );
 }
 
 async fn spawn(lobby: Lobby) -> SocketAddr {
@@ -659,8 +710,8 @@ async fn queue_room_opens_with_accounts_once_everyone_joins() {
         request_id,
         &[alice.sub, bob.sub],
         &bots,
-        RATED_POOL,
-        true,
+        CASUAL_POOL,
+        false,
         None,
     );
     sorry_server::queue::handle_event(&state, &env.accounts, event.clone()).await;
@@ -711,13 +762,14 @@ async fn queue_room_opens_with_accounts_once_everyone_joins() {
     let room = state.lobby.get_room(&code).unwrap();
     let local_ref: Uuid = {
         let g = room.lock().await;
-        assert_eq!(g.ledger, Some(LedgerMode::Rated));
+        assert_eq!(g.ledger, Some(LedgerMode::Casual));
         g.local_ref.clone().unwrap().parse().unwrap()
     };
     let m = env.fake.match_state(local_ref).expect("match opened");
-    assert_eq!(m.open.source, game_accounts::protocol::MatchSource::Queue);
+    assert_eq!(m.open.source, MatchSource::Queue);
     assert_eq!(m.open.request_id, Some(request_id));
-    assert_eq!(m.open.pool, RATED_POOL);
+    assert_eq!(m.open.pool, CASUAL_POOL);
+    assert!(!m.open.rated);
     assert_eq!(m.open.seats.len(), 4);
     assert!(m.open.seats[2].bot && m.open.seats[3].bot);
 
@@ -749,8 +801,8 @@ async fn queue_room_closes_on_conflict_cancel_and_deadline() {
         Uuid::new_v4(),
         &[alice.sub],
         &[bot, bot, bot],
-        RATED_POOL,
-        true,
+        CASUAL_POOL,
+        false,
         None,
     );
     sorry_server::queue::handle_event(&state, &env.accounts, event).await;
@@ -774,7 +826,7 @@ async fn queue_room_closes_on_conflict_cancel_and_deadline() {
         request_id,
         &[Uuid::new_v4()],
         &[bot, bot, bot],
-        "sorry:casual-playout",
+        CASUAL_POOL,
         false,
         None,
     );
@@ -789,10 +841,11 @@ async fn queue_room_closes_on_conflict_cancel_and_deadline() {
     assert!(state.lobby.rooms.is_empty());
 
     // Nobody shows up before the join deadline.
+    let humans: Vec<Uuid> = (0..4).map(|_| Uuid::new_v4()).collect();
     let event = create_room_event(
         Uuid::new_v4(),
-        &[Uuid::new_v4()],
-        &[bot, bot, bot],
+        &humans,
+        &[],
         RATED_POOL,
         true,
         Some(unix_now() + 1),
@@ -814,48 +867,58 @@ async fn queue_room_refuses_bad_requests() {
             Uuid::new_v4(),
             &[human],
             &[bot, bot, bot],
-            RATED_POOL,
-            false,
+            CASUAL_POOL,
+            true,
             None,
         ),
         create_room_event(
             Uuid::new_v4(),
             &[human],
             &[bot, bot],
-            RATED_POOL,
-            true,
+            CASUAL_POOL,
+            false,
             None,
         ),
         create_room_event(
             Uuid::new_v4(),
             &[human, human],
             &[bot, bot],
-            RATED_POOL,
-            true,
+            CASUAL_POOL,
+            false,
             None,
         ),
         create_room_event(
             Uuid::new_v4(),
             &[human],
             &[bot, bot, Uuid::new_v4()],
-            RATED_POOL,
-            true,
+            CASUAL_POOL,
+            false,
             None,
         ),
         create_room_event(
             Uuid::new_v4(),
             &[human],
             &[bot, bot, bot],
+            CASUAL_POOL,
+            false,
+            Some(unix_now() - 1),
+        ),
+        // Rated with any bot seat: humans vs bots is never rated.
+        create_room_event(
+            Uuid::new_v4(),
+            &[human, Uuid::new_v4()],
+            &[bot, bot],
             RATED_POOL,
             true,
-            Some(unix_now() - 1),
+            None,
         ),
     ];
     for event in cases {
         sorry_server::queue::handle_event(&state, &env.accounts, event).await;
     }
     let acks = acks(&env);
-    assert_eq!(acks.len(), 5);
+    assert_eq!(acks.len(), 6);
     assert!(acks.iter().all(|(_, b)| b["state"] == "failed"), "{acks:?}");
+    assert_eq!(acks[5].1["reason"], "bot_present", "{acks:?}");
     assert!(state.lobby.rooms.is_empty());
 }

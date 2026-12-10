@@ -26,6 +26,9 @@ use crate::store::{LedgerMode, PAUSED_RETRY_MS};
 const DEFAULT_JOIN_WINDOW: Duration = Duration::from_secs(120);
 /// Shown to players when the match can't be opened.
 pub const NOT_STARTED: &str = "Match couldn't start — re-queue?";
+/// Refusal for a rated request with a bot seat (matches the accounts-side
+/// reason).
+pub const BOT_PRESENT: &str = "bot_present";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueStatus {
@@ -106,6 +109,11 @@ impl Lobby {
         if req.start != RoomStart::OnJoin {
             return Err("only on_join start is supported".to_string());
         }
+        // Humans vs bots never counts for rating: bots are rated only as a
+        // yardstick. Rated games are four humans; any bot seat is casual.
+        if mode == LedgerMode::Rated && req.seats.iter().any(|s| s.bot) {
+            return Err(BOT_PRESENT.to_string());
+        }
         let TimeControl::Realtime { turn_secs } = req.time_control else {
             return Err("only realtime time control is supported".to_string());
         };
@@ -161,7 +169,6 @@ impl Lobby {
         );
         room.store = Some(self.store.clone());
         room.accounts = Some(accounts.clone());
-        room.rated = mode == LedgerMode::Rated;
         room.turn_timer_secs = Some(u64::from(turn_secs));
         let mut tokens = Vec::new();
         for (i, (seat, slot_type)) in seats.iter().zip(slots).enumerate() {

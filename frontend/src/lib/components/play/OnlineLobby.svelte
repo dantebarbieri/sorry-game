@@ -521,22 +521,6 @@
 			</div>
 		</header>
 
-		{#if accounts.client && isHost && !queued && phase === 'lobby'}
-			<label class="rated-toggle">
-				<span>
-					<input
-						type="checkbox"
-						checked={lobby.rated ?? false}
-						onchange={(e) => controller.setRated((e.currentTarget as HTMLInputElement).checked)}
-					/>
-					Rated game
-				</span>
-				<span class="hint">
-					Play Out rules, 4 seats, a turn timer, and you (signed in, not a guest) against bots.
-				</span>
-			</label>
-		{/if}
-
 		<section class="slots">
 			{#each lobby.players as player (player.slot)}
 				<div class="slot" class:you={player.slot === mySeat}>
@@ -730,11 +714,6 @@
 		display: flex;
 		align-items: center;
 		gap: 0.75rem;
-	}
-	.rated-toggle {
-		flex-direction: column;
-		gap: 0.15rem;
-		font-size: 0.9rem;
 	}
 	.badge-rated,
 	.badge-casual {
