@@ -26,8 +26,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /usr/local/bin/sorry-server /usr/local/bin/sorry-server
-# Deploy quiesce barrier: `docker exec <svc> game-admin quiesce|release|status`
-# talks to the admin listener on 127.0.0.1:9090 (container-local, not exposed).
+# Deploy gates: `docker exec <svc> game-admin quiesce|release|status|drain` talk
+# to the admin listener on 127.0.0.1:9090 (container-local, not exposed);
+# `game-admin check-compat|export-replays` read STATE_DIR/game.db read-only.
 COPY --from=build /usr/local/bin/game-admin /usr/local/bin/game-admin
 
 ENV SORRY_PORT=8080 \

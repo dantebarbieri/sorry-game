@@ -325,6 +325,49 @@ impl Store {
         Self::init(Connection::open_in_memory()?, false)
     }
 
+    /// Open `dir/game.db` read-only, without creating or migrating anything
+    /// (`game-admin check-compat` / `export-replays` against the live
+    /// store). Falls back to `immutable=1` when the volume itself is
+    /// read-only and the WAL index can't be opened.
+    pub fn open_read_only(dir: &Path) -> rusqlite::Result<Self> {
+        use rusqlite::OpenFlags;
+        let path = dir.join("game.db");
+        if !path.exists() {
+            return Err(rusqlite::Error::InvalidPath(path));
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let uri = |extra: &str| {
+            format!(
+                "file:{}?mode=ro{extra}",
+                path.to_string_lossy()
+                    .replace('\\', "/")
+                    .replace('?', "%3f")
+                    .replace('#', "%23")
+            )
+        };
+        let probe = |conn: &Connection| {
+            conn.query_row("SELECT count(*) FROM game_rooms", [], |r| {
+                r.get::<_, i64>(0)
+            })
+        };
+        let conn = match Connection::open_with_flags(uri(""), flags) {
+            Ok(c) if probe(&c).is_ok() => c,
+            _ => {
+                let c = Connection::open_with_flags(uri("&immutable=1"), flags)?;
+                probe(&c)?;
+                c
+            }
+        };
+        conn.busy_timeout(Duration::from_secs(5))?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+            persistent: true,
+            quiesce: Mutex::new(QuiesceSlot::default()),
+        })
+    }
+
     /// `STATE_DIR` if set (and non-empty), else in-memory.
     pub fn from_env() -> rusqlite::Result<Self> {
         match std::env::var("STATE_DIR") {
@@ -609,7 +652,11 @@ impl Store {
 
     /// Stage ledger items for a match that has no game record (a queued
     /// open that never started).
-    pub fn stage_ledger_only(&self, local_ref: &str, ledger: &[LedgerStage]) -> rusqlite::Result<()> {
+    pub fn stage_ledger_only(
+        &self,
+        local_ref: &str,
+        ledger: &[LedgerStage],
+    ) -> rusqlite::Result<()> {
         let mut conn = self.conn();
         if self.is_paused() {
             return Err(paused_error());
@@ -634,12 +681,55 @@ impl Store {
     /// Rows that fail to parse are returned as `Err` so the caller can mark
     /// them unrecoverable.
     pub fn active_games(&self) -> rusqlite::Result<Vec<Result<GameRoomRecord, (String, String)>>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
+        self.game_records(
             "SELECT local_ref, room_code, seats, config, rules_rev, engine_build
              FROM game_rooms WHERE status = ?1 ORDER BY updated_at",
-        )?;
-        let rows = stmt.query_map(params![STATUS_ACTIVE], |r| {
+            STATUS_ACTIVE,
+        )
+    }
+
+    /// Finished rooms that have no stored replay bundle (`export-replays`
+    /// rebuilds one from the action log).
+    pub fn finished_without_replay(
+        &self,
+    ) -> rusqlite::Result<Vec<Result<GameRoomRecord, (String, String)>>> {
+        self.game_records(
+            "SELECT local_ref, room_code, seats, config, rules_rev, engine_build
+             FROM game_rooms r WHERE status = ?1
+               AND NOT EXISTS (SELECT 1 FROM game_replays p WHERE p.local_ref = r.local_ref)
+             ORDER BY updated_at",
+            STATUS_FINISHED,
+        )
+    }
+
+    /// Call `f(local_ref, bundle)` for every stored replay bundle.
+    pub fn for_each_replay(
+        &self,
+        mut f: impl FnMut(&str, &[u8]) -> std::io::Result<()>,
+    ) -> rusqlite::Result<usize> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT local_ref, bundle FROM game_replays ORDER BY finished_at, rowid")?;
+        let mut rows = stmt.query([])?;
+        let mut n = 0;
+        while let Some(row) = rows.next()? {
+            let local_ref: String = row.get(0)?;
+            let bundle: Vec<u8> = row.get(1)?;
+            f(&local_ref, &bundle)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    fn game_records(
+        &self,
+        sql: &str,
+        status: &str,
+    ) -> rusqlite::Result<Vec<Result<GameRoomRecord, (String, String)>>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map(params![status], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,

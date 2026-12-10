@@ -148,7 +148,7 @@ impl Lobby {
         if self.rooms.len() >= self.max_rooms {
             return Err("Server is at maximum room capacity".to_string());
         }
-        if self.store.is_paused() {
+        if self.refusing_new_rooms() {
             return Err(UPDATING.to_string());
         }
 
