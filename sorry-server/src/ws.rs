@@ -800,22 +800,29 @@ fn schedule_turn_timeout(room: SharedRoom) {
         };
         loop {
             let wait = {
-                let room_guard = room.lock().await;
+                let mut room_guard = room.lock().await;
                 if room_guard.turn_epoch != epoch {
                     return;
                 }
+                room_guard.observe_penalty_health();
                 if room_guard.is_paused() {
                     Some(Duration::from_millis(PAUSED_RETRY_MS))
                 } else if room_guard.forfeit_due().is_some() {
                     None
                 } else {
                     let pending = room_guard.forfeit_pending().is_some();
+                    // While accounts is unhealthy a disconnected rated
+                    // player's turn is autoplayed at the timer (no
+                    // penalty), but keep polling so the forfeit grace
+                    // restarts in full as soon as health recovers.
+                    let watch = room_guard.rated_disconnected_turn().is_some();
                     match room_guard.turn_remaining() {
                         None => return,
                         // A disconnected rated player gets the forfeit
                         // grace instead of an autoplay; poll for it.
                         _ if pending => Some(FORFEIT_POLL),
                         Some(left) if left.is_zero() => None,
+                        Some(left) if watch => Some(left.min(FORFEIT_POLL)),
                         // +50ms absorbs scheduler jitter.
                         Some(left) => Some(left + Duration::from_millis(50)),
                     }

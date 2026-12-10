@@ -125,6 +125,14 @@ pub struct Room {
     pub turn_rev: u64,
     /// Set for rooms created by accounts matchmaking (§10.2).
     pub queue: Option<crate::queue::QueueInfo>,
+    /// Disconnect grace before a rated forfeit; [`accounts::FORFEIT_GRACE`]
+    /// outside tests.
+    pub forfeit_grace: Duration,
+    /// When penalties last became allowed again after an accounts outage
+    /// (§8.5): forfeit and rated-reap graces restart in full from here.
+    pub penalties_up_since: Option<Instant>,
+    /// Penalties were seen disallowed and have not been seen allowed since.
+    penalties_down: bool,
 }
 
 pub type SharedRoom = Arc<Mutex<Room>>;
@@ -181,6 +189,9 @@ impl Room {
             finished_reported: Vec::new(),
             turn_rev: 0,
             queue: None,
+            forfeit_grace: accounts::FORFEIT_GRACE,
+            penalties_up_since: None,
+            penalties_down: false,
         }
     }
 
@@ -834,15 +845,10 @@ impl Room {
         self.finished_reported.clear();
     }
 
-    /// Seat whose rated forfeit (§9.3) is pending: the current player is a
-    /// disconnected human in a rated game while penalties are allowed. The
-    /// turn timer does not autoplay for them; they get [`FORFEIT_GRACE`]
-    /// to come back instead.
-    pub fn forfeit_pending(&self) -> Option<usize> {
+    /// Seat of a disconnected human whose turn it is in a rated game,
+    /// whatever the accounts health.
+    pub fn rated_disconnected_turn(&self) -> Option<usize> {
         if self.ledger != Some(LedgerMode::Rated) || self.phase != RoomPhase::InGame {
-            return None;
-        }
-        if !self.accounts.as_ref()?.penalties_allowed() {
             return None;
         }
         let seat = self.current_player_index()?;
@@ -850,17 +856,77 @@ impl Room {
         (matches!(p.slot_type, PlayerSlotType::Human) && !p.connected).then_some(seat)
     }
 
-    /// Seat that has used up its forfeit grace on its own turn.
+    /// Whether the accounts ledger may record a penalty now (§8.5). Rooms
+    /// without accounts never penalize.
+    pub fn penalties_allowed(&self) -> bool {
+        self.accounts.as_ref().is_some_and(|a| a.penalties_allowed())
+    }
+
+    /// Sample accounts health; on the transition back to allowed, record
+    /// it so graces restart in full (§8.5). Returns whether penalties are
+    /// allowed now.
+    pub fn observe_penalty_health(&mut self) -> bool {
+        let allowed = self.penalties_allowed();
+        if !allowed {
+            self.penalties_down = true;
+        } else if self.penalties_down {
+            self.penalties_down = false;
+            self.penalties_up_since = Some(Instant::now());
+        }
+        allowed
+    }
+
+    /// Start of a penalty grace that began at `start`: never before the
+    /// last recovery of accounts health.
+    fn penalty_grace_start(&self, start: Instant) -> Instant {
+        self.penalties_up_since.map_or(start, |t| t.max(start))
+    }
+
+    /// Seat whose rated forfeit (§9.3) is pending: the current player is a
+    /// disconnected human in a rated game while penalties are allowed. The
+    /// turn timer does not autoplay for them; they get the forfeit grace
+    /// to come back instead. While penalties are not allowed the timer
+    /// autoplays their turns and nothing is recorded; they stay the rated
+    /// participant for their seat.
+    pub fn forfeit_pending(&self) -> Option<usize> {
+        if self.penalties_down || !self.penalties_allowed() {
+            return None;
+        }
+        self.rated_disconnected_turn()
+    }
+
+    /// Seat that has used up its forfeit grace on its own turn. The grace
+    /// runs from the later of the disconnect, the turn start and the last
+    /// recovery of accounts health.
     pub fn forfeit_due(&self) -> Option<usize> {
         let seat = self.forfeit_pending()?;
         let gone = self.players[seat].disconnected_at?;
         let since = self.turn_start.map_or(gone, |t| t.max(gone));
-        (self.active_elapsed(since) >= accounts::FORFEIT_GRACE).then_some(seat)
+        let since = self.penalty_grace_start(since);
+        (self.active_elapsed(since) >= self.forfeit_grace).then_some(seat)
+    }
+
+    /// Whether the reaper may abandon this in-game room now, given it has
+    /// been idle since `last_activity` with everyone disconnected. A rated
+    /// reap reports a result, so it is gated on penalties being allowed,
+    /// and its grace restarts in full on recovery (§8.5). Casual and
+    /// anonymous rooms are not gated.
+    pub fn reap_due(&mut self, timeout: Duration) -> bool {
+        if self.ledger == Some(LedgerMode::Rated) {
+            if !self.observe_penalty_health() {
+                return false;
+            }
+            let since = self.penalty_grace_start(self.last_activity);
+            return since.elapsed() > timeout;
+        }
+        self.last_activity.elapsed() > timeout
     }
 
     /// Apply a due forfeit: stage a `Disconnect` outcome, and hand the seat
     /// to a bot for the rest of the game. Returns the forfeited seat.
     pub fn forfeit_if_due(&mut self) -> Result<Option<usize>, String> {
+        // Health is checked in the same step that records the outcome.
+        self.observe_penalty_health();
         let Some(seat) = self.forfeit_due() else {
             return Ok(None);
         };
@@ -1090,6 +1156,9 @@ impl Room {
             shift(t);
         }
         shift(&mut self.last_activity);
+        if let Some(t) = self.penalties_up_since.as_mut() {
+            shift(t);
+        }
         for p in &mut self.players {
             if let Some(t) = p.disconnected_at.as_mut() {
                 shift(t);
