@@ -299,7 +299,7 @@ pub async fn handle_event(state: &AppState, accounts: &Arc<Accounts>, event: Acc
                 .get(&request_id)
                 .map(|c| c.clone());
             if let Some(code) = code {
-                state.lobby.close_queue_room(&code, "Match cancelled").await;
+                state.lobby.close_queue_room(&code, "Match canceled").await;
             }
         }
         _ => {}

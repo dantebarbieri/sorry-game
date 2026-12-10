@@ -255,7 +255,7 @@ export class BoardRenderer {
 		const startRadius = this.camera.position.distanceTo(this.controls.target);
 		const endRadius = requestedRadius ?? startRadius;
 		// When no radius change is requested, keep the existing radius
-		// through the whole tween — preserves the behaviour callers have
+		// through the whole tween — preserves the behavior callers have
 		// relied on. Otherwise interpolate to the requested radius.
 		const radius = endRadius;
 

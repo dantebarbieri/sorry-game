@@ -150,7 +150,7 @@ export class ActiveCardAnim {
 	 * player commits their move.
 	 *
 	 * `onStart`/`onDone` fire on the flight boundaries (after any queued
-	 * prior op completes) so the caller can synchronise the discard-pile
+	 * prior op completes) so the caller can synchronize the discard-pile
 	 * top-face decal with the animation — suppress it while the card is
 	 * airborne, reveal it once it lands.
 	 */

@@ -41,7 +41,7 @@ impl Strategy for NotSorryStrategy {
             .filter(|m| matches!(m, Move::StartPawn { .. } | Move::Sorry { .. }))
             .collect();
         if !start_moves.is_empty() {
-            // Maximize distance travelled by the started pawn. Sorry sends
+            // Maximize distance traveled by the started pawn. Sorry sends
             // it wherever the opponent was (often mid-track); card-2
             // StartPawn lands one past start_exit; card-1 lands on
             // start_exit itself. Measure by walking backward from the

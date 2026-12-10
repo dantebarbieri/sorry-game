@@ -25,7 +25,7 @@ pub struct ReplaySeat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
     pub display_name: String,
-    /// Board colour of the seat ("Red", "Blue", "Yellow", "Green").
+    /// Board color of the seat ("Red", "Blue", "Yellow", "Green").
     pub symbol: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_strategy: Option<String>,

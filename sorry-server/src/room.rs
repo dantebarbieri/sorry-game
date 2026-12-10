@@ -110,7 +110,7 @@ pub struct Room {
     pub game_strategy_names: Vec<String>,
     /// Ledger key of the most recent finished game, for the replay link.
     pub last_replay_ref: Option<String>,
-    /// Accounts integration; `None` keeps the anonymous behaviour.
+    /// Accounts integration; `None` keeps the anonymous behavior.
     pub accounts: Option<Arc<Accounts>>,
     /// How the current game reports to the accounts ledger.
     pub ledger: Option<LedgerMode>,
