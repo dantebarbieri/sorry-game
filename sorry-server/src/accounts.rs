@@ -4,6 +4,7 @@
 //! behaves exactly as before (anonymous names, no ledger, no Hello).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -34,6 +35,8 @@ pub struct Accounts {
     pub public_url: String,
     /// strategy name → bot account id.
     bots: RwLock<HashMap<String, Uuid>>,
+    /// Test hook: 0 = follow health, 1 = force off, 2 = force on.
+    penalties_override: AtomicU8,
 }
 
 impl Accounts {
@@ -42,6 +45,7 @@ impl Accounts {
             client,
             public_url: public_url.into().trim_end_matches('/').to_string(),
             bots: RwLock::new(HashMap::new()),
+            penalties_override: AtomicU8::new(0),
         }
     }
 
@@ -107,7 +111,22 @@ impl Accounts {
     /// Penalties (forfeits) only while the accounts service is healthy
     /// (§9.1), so its outage never costs a player.
     pub fn penalties_allowed(&self) -> bool {
-        self.client.penalties_allowed()
+        match self.penalties_override.load(Ordering::Relaxed) {
+            1 => false,
+            2 => true,
+            _ => self.client.penalties_allowed(),
+        }
+    }
+
+    /// Test hook: pin [`Self::penalties_allowed`] (`None` follows health).
+    #[doc(hidden)]
+    pub fn override_penalties_allowed(&self, allowed: Option<bool>) {
+        let v = match allowed {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        self.penalties_override.store(v, Ordering::Relaxed);
     }
 }
 

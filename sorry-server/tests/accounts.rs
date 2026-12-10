@@ -231,6 +231,121 @@ async fn rated_game_resumes_with_accounts_and_lost_game_is_abandoned() {
     ));
 }
 
+/// Play until it's Alice's (seat 0) turn.
+async fn to_alices_turn(room: &SharedRoom) {
+    for _ in 0..1000 {
+        if room.lock().await.current_player_index() == Some(0) {
+            return;
+        }
+        assert!(step(room).await);
+    }
+    panic!("never Alice's turn");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rated_disconnect_forfeits_only_while_penalties_allowed() {
+    const GRACE: Duration = Duration::from_millis(300);
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let (room, local_ref) = start_rated(&env, &lobby).await;
+    to_alices_turn(&room).await;
+    {
+        let mut g = room.lock().await;
+        g.forfeit_grace = GRACE;
+        g.players[0].connected = false;
+        g.players[0].disconnected_at = Some(std::time::Instant::now());
+    }
+
+    // Accounts unhealthy: the grace runs out but nothing is recorded and
+    // the seat stays Alice's (the turn timer autoplays it instead).
+    env.accounts.override_penalties_allowed(Some(false));
+    tokio::time::sleep(GRACE + Duration::from_millis(100)).await;
+    {
+        let mut g = room.lock().await;
+        assert_eq!(g.forfeit_if_due(), Ok(None));
+        assert_eq!(g.forfeit_pending(), None);
+        assert_eq!(g.rated_disconnected_turn(), Some(0));
+        assert!(!g.is_current_player_bot());
+    }
+
+    // Health recovers: the grace restarts in full from the recovery.
+    env.accounts.override_penalties_allowed(Some(true));
+    {
+        let mut g = room.lock().await;
+        assert_eq!(g.forfeit_if_due(), Ok(None));
+        assert!(g.penalties_up_since.is_some());
+        assert_eq!(g.forfeit_pending(), Some(0));
+    }
+    tokio::time::sleep(GRACE / 2).await;
+    assert_eq!(room.lock().await.forfeit_if_due(), Ok(None));
+    tokio::time::sleep(GRACE / 2 + Duration::from_millis(100)).await;
+    {
+        let mut g = room.lock().await;
+        assert_eq!(g.forfeit_if_due(), Ok(Some(0)));
+        assert!(g.is_current_player_bot(), "a bot plays out the seat");
+        assert!(g.players[0].account.is_some(), "Alice stays the rated participant");
+    }
+    env.deliver().await;
+    let m = env.fake.match_state(local_ref).unwrap();
+    assert!(
+        m.outcomes
+            .iter()
+            .any(|o| o.seat == 0 && o.kind == OutcomeKind::Disconnect)
+    );
+
+    // The takeover bot finishes the game; Alice, the forfeiter, is last.
+    let mut n = 0;
+    while step(&room).await {
+        n += 1;
+        assert!(n < 20_000, "game did not finish");
+    }
+    env.deliver().await;
+    match env.fake.match_state(local_ref).unwrap().terminal {
+        Some(Terminal::Result(r)) => {
+            let alice = r.placements.iter().find(|p| p.seat == 0).unwrap();
+            assert_eq!(alice.place, 4);
+        }
+        other => panic!("expected result, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rated_reap_waits_for_penalties_and_restarts_grace() {
+    const GRACE: Duration = Duration::from_millis(300);
+    const LONG: Duration = Duration::from_secs(600);
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let (room, local_ref) = start_rated(&env, &lobby).await;
+    let code = {
+        let mut g = room.lock().await;
+        for p in &mut g.players {
+            p.connected = false;
+        }
+        g.code.clone()
+    };
+
+    env.accounts.override_penalties_allowed(Some(false));
+    tokio::time::sleep(GRACE + Duration::from_millis(100)).await;
+    lobby.cleanup_stale_rooms(LONG, GRACE);
+    assert!(lobby.get_room(&code).is_some(), "kept during the outage");
+
+    env.accounts.override_penalties_allowed(Some(true));
+    lobby.cleanup_stale_rooms(LONG, GRACE);
+    assert!(lobby.get_room(&code).is_some(), "grace restarts on recovery");
+    tokio::time::sleep(GRACE / 2).await;
+    lobby.cleanup_stale_rooms(LONG, GRACE);
+    assert!(lobby.get_room(&code).is_some());
+
+    tokio::time::sleep(GRACE / 2 + Duration::from_millis(100)).await;
+    lobby.cleanup_stale_rooms(LONG, GRACE);
+    assert!(lobby.get_room(&code).is_none(), "reaped after a full grace");
+    env.deliver().await;
+    assert!(matches!(
+        env.fake.match_state(local_ref).unwrap().terminal,
+        Some(Terminal::Abandon { .. })
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rated_requires_play_out_four_seats_and_bot_accounts() {
     let env = Env::new().await;

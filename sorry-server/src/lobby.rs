@@ -291,7 +291,7 @@ impl Lobby {
 
         for entry in self.rooms.iter() {
             let code = entry.key().clone();
-            if let Ok(room) = entry.value().try_lock() {
+            if let Ok(mut room) = entry.value().try_lock() {
                 let elapsed = now.duration_since(room.last_activity);
                 let all_disconnected = room.players.iter().all(|p| !p.connected);
                 let should_remove = match room.phase {
@@ -300,7 +300,7 @@ impl Lobby {
                         (all_disconnected && elapsed > disconnect_timeout)
                             || elapsed > LOBBY_IDLE_TIMEOUT
                     }
-                    RoomPhase::InGame => all_disconnected && elapsed > disconnect_timeout,
+                    RoomPhase::InGame => all_disconnected && room.reap_due(disconnect_timeout),
                 };
                 if should_remove {
                     if room.phase == RoomPhase::InGame
