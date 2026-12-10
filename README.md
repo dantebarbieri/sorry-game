@@ -107,6 +107,19 @@ Behaviour when enabled:
 - **Matchmaking** (design §10.2): signed-in players can queue for a rated (`sorry:ffa4-playout`, full accounts only) or casual (`sorry:casual-playout`) match from the online landing page. Accounts sends the server a `create_room` request; the server opens a Play Out room with the matched seats reserved and bots in the rest, and starts it (reporting `open_match` with the request id) once every matched player has joined. Rooms nobody fills by `join_deadline`, or that accounts cancels, are closed. Match links (`/rooms/{code}`) redirect to `/play?room={code}` and join automatically.
 - Each turn change posts a turn snapshot, and connected players report presence every 20 s. Realtime turn timers restart in full after a server restart, and quiesce pauses are credited back.
 
+### Deploy admin commands
+
+The image ships `game-admin`, run as `docker exec <svc> game-admin …` (design §8.5 and §13.1). None of them depend on accounts.
+
+| Command | Purpose |
+|---|---|
+| `quiesce [--ttl SECS]` / `release` / `status` | The quiesce barrier. While it's held, room creation returns `updating`, action commits return `paused`, and timers freeze. It auto-releases after at most 120 s. |
+| `drain on\|off` | Stop or resume creating rooms, from both the lobby and matchmaking `create_room`. Live games carry on. |
+| `check-compat [--state-dir DIR] [--json]` | Run in the **candidate** image against the live `game.db`, opened read-only. Exits 1 and lists every `active` game that wouldn't resume: its `rules_rev` differs from this engine's, or its log doesn't replay to the stored `state_hash`es. |
+| `export-replays <dir> [--state-dir DIR]` | Writes `<local_ref>.json` for every stored replay bundle, plus a newly built bundle for each finished game that has none. The output is the input to the frontend `replay-check`. |
+
+`quiesce`, `release`, `status` and `drain` talk to the admin listener on `127.0.0.1:9090` inside the container (`ADMIN_ADDR`). `check-compat` and `export-replays` read the store from `--state-dir` or `STATE_DIR`. Exit codes: 0 means OK, 1 means a check or request failed, 2 means a usage error.
+
 ### Vendored accounts packages
 
 The browser packages `@danteb/accounts-client` and `@danteb/accounts-svelte` aren't published to npm. They're built from a pinned game-accounts commit and committed as tarballs in `frontend/vendor/`, referenced from `package.json` via `file:` (with a pnpm override so the svelte package resolves the same client). CI and Docker need nothing beyond `pnpm install --frozen-lockfile`. To bump them, edit `REV` in `frontend/scripts/vendor-accounts.mjs`, then:

@@ -8,6 +8,9 @@
 //!   release, room creation gets 503 `updating` and every action commit
 //!   (human, bot, timeout) is refused with `paused`; timers freeze.
 //! - `POST /admin/release` lifts it and credits the pause to every timer.
+//! - `POST /admin/drain {"on": bool}` stops (or resumes) room creation —
+//!   lobby and matchmaking `CreateRoom` get `updating` — while live games
+//!   play on. The old server is drained before a deploy's cutover.
 //! - `GET /admin/status` reports the current state.
 //!
 //! The TTL releases automatically, so a dead deploy script can't freeze games.
@@ -37,6 +40,9 @@ pub struct QuiesceRequest {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AdminStatus {
     pub paused: bool,
+    /// `game-admin drain on` is in effect (no new rooms).
+    #[serde(default)]
+    pub draining: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<u64>,
     /// Time left before the TTL auto-release.
@@ -51,6 +57,7 @@ pub fn admin_router(state: AppState) -> Router {
     Router::new()
         .route("/admin/quiesce", post(quiesce_handler))
         .route("/admin/release", post(release_handler))
+        .route("/admin/drain", post(drain_handler))
         .route("/admin/status", get(status_handler))
         .with_state(state)
 }
@@ -70,7 +77,11 @@ pub async fn quiesce(state: &AppState, ttl: Duration) -> AdminStatus {
     let release_state = state.clone();
     tokio::spawn(async move {
         tokio::time::sleep_until(q.until.into()).await;
-        if let Some(paused) = release_state.lobby.release_quiesce(Some(q.generation)).await {
+        if let Some(paused) = release_state
+            .lobby
+            .release_quiesce(Some(q.generation))
+            .await
+        {
             tracing::warn!(
                 paused_ms = paused.as_millis() as u64,
                 "Quiesce TTL expired; released automatically"
@@ -92,10 +103,26 @@ pub async fn release(state: &AppState) -> AdminStatus {
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub struct DrainRequest {
+    pub on: bool,
+}
+
+/// Turn the drain on or off (no new rooms while on).
+pub fn drain(state: &AppState, on: bool) -> AdminStatus {
+    if state.lobby.is_draining() != on {
+        tracing::warn!(on, "Drain {}", if on { "enabled" } else { "lifted" });
+    }
+    state.lobby.set_draining(on);
+    status(state)
+}
+
 pub fn status(state: &AppState) -> AdminStatus {
+    let draining = state.lobby.is_draining();
     match state.lobby.store.quiesced() {
         Some(q) => AdminStatus {
             paused: true,
+            draining,
             generation: Some(q.generation),
             remaining_ms: Some(
                 q.until
@@ -106,6 +133,7 @@ pub fn status(state: &AppState) -> AdminStatus {
         },
         None => AdminStatus {
             paused: false,
+            draining,
             generation: None,
             remaining_ms: None,
             paused_ms: None,
@@ -134,6 +162,15 @@ async fn quiesce_handler(
 
 async fn release_handler(State(state): State<AppState>) -> Json<AdminStatus> {
     Json(release(&state).await)
+}
+
+async fn drain_handler(
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<Json<AdminStatus>, (StatusCode, String)> {
+    let req: DrainRequest =
+        serde_json::from_slice(&body).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(drain(&state, req.on)))
 }
 
 async fn status_handler(State(state): State<AppState>) -> Json<AdminStatus> {

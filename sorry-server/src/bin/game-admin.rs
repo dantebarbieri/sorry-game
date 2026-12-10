@@ -1,24 +1,151 @@
-//! `game-admin quiesce [--ttl SECS] | release | status`
+//! `game-admin` — deploy gates for the Sorry! backend (accounts design
+//! §8.5, §13.1). Run via `docker exec <svc> game-admin …`.
 //!
-//! Tiny std-only client for the container-local admin listener (see
-//! `sorry_server::admin`). Run via `docker exec <svc> game-admin …` from the
-//! deploy script. Exits non-zero if the request fails.
+//! Against the running server's container-local admin listener
+//! (`ADMIN_ADDR`, default 127.0.0.1:9090; see `sorry_server::admin`):
+//!
+//! - `quiesce [--ttl SECS]` / `release` / `status` — the quiesce barrier.
+//! - `drain on|off` — stop (or resume) room creation; live games continue.
+//!
+//! Against the store file, opened read-only (`--state-dir DIR`, else
+//! `STATE_DIR`), using *this* binary's engine — run them from the
+//! candidate image:
+//!
+//! - `check-compat [--json]` — exits 1 and lists every `active` game whose
+//!   `rules_rev` differs from this engine's or whose log doesn't replay to
+//!   its stored `state_hash`es (i.e. would not resume after the deploy).
+//! - `export-replays <dir>` — writes `<local_ref>.json` for every stored
+//!   replay bundle, plus a freshly built one for each `finished` game
+//!   missing one, for the frontend `replay-check`. Exits 1 if any finished
+//!   game's bundle could not be rebuilt.
+//!
+//! Exit codes: 0 ok, 1 check/request failed, 2 usage error.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
+
+use sorry_server::compat;
+use sorry_server::store::Store;
 
 const DEFAULT_ADDR: &str = "127.0.0.1:9090";
 
 fn usage() -> ExitCode {
-    eprintln!("usage: game-admin quiesce [--ttl SECS] | release | status");
-    eprintln!("       (admin address from ADMIN_ADDR, default {DEFAULT_ADDR})");
+    eprintln!("usage: game-admin quiesce [--ttl SECS] | release | status | drain on|off");
+    eprintln!("       game-admin check-compat [--state-dir DIR] [--json]");
+    eprintln!("       game-admin export-replays <out-dir> [--state-dir DIR]");
+    eprintln!("       (admin address from ADMIN_ADDR, default {DEFAULT_ADDR};");
+    eprintln!("        store from --state-dir or STATE_DIR, opened read-only)");
     ExitCode::from(2)
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("check-compat") => store_command(&args[1..], true),
+        Some("export-replays") => store_command(&args[1..], false),
+        _ => admin_command(&args),
+    }
+}
+
+/// `check-compat` (`compat = true`) or `export-replays`.
+fn store_command(args: &[String], compat: bool) -> ExitCode {
+    let mut state_dir = std::env::var_os("STATE_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from);
+    let mut json = false;
+    let mut out_dir = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--state-dir" => match it.next() {
+                Some(d) => state_dir = Some(PathBuf::from(d)),
+                None => return usage(),
+            },
+            "--json" if compat => json = true,
+            s if !compat && out_dir.is_none() && !s.starts_with("--") => {
+                out_dir = Some(PathBuf::from(s));
+            }
+            _ => return usage(),
+        }
+    }
+    let Some(state_dir) = state_dir else {
+        eprintln!("game-admin: no store (pass --state-dir or set STATE_DIR)");
+        return ExitCode::from(2);
+    };
+    let store = match Store::open_read_only(&state_dir) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "game-admin: cannot open {} read-only: {e}",
+                state_dir.join("game.db").display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if compat {
+        let report = match compat::check_compat(&store) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("game-admin: check-compat: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string(&report).expect("report serializes")
+            );
+        } else {
+            for g in &report.incompatible {
+                println!("INCOMPATIBLE {} {}: {}", g.local_ref, g.room_code, g.reason);
+            }
+            println!(
+                "{} active game(s), {} incompatible with rules_rev {} ({})",
+                report.active,
+                report.incompatible.len(),
+                report.rules_rev,
+                report.engine_build
+            );
+        }
+        return if report.is_compatible() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
+    let Some(out_dir) = out_dir else {
+        return usage();
+    };
+    match compat::export_replays(&store, &out_dir) {
+        Ok(report) => {
+            for g in &report.failed {
+                eprintln!("FAILED {} {}: {}", g.local_ref, g.room_code, g.reason);
+            }
+            println!(
+                "exported {} stored + {} rebuilt replay bundle(s) to {}",
+                report.stored,
+                report.rebuilt,
+                out_dir.display()
+            );
+            if report.failed.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            eprintln!("game-admin: export-replays: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn admin_command(args: &[String]) -> ExitCode {
     let addr = std::env::var("ADMIN_ADDR")
         .ok()
         .filter(|a| !a.is_empty())
@@ -42,6 +169,13 @@ fn main() -> ExitCode {
         }
         Some("release") => ("POST", "/admin/release", String::new()),
         Some("status") => ("GET", "/admin/status", String::new()),
+        Some("drain") => match args.get(1).map(String::as_str) {
+            Some("on") if args.len() == 2 => ("POST", "/admin/drain", r#"{"on":true}"#.to_string()),
+            Some("off") if args.len() == 2 => {
+                ("POST", "/admin/drain", r#"{"on":false}"#.to_string())
+            }
+            _ => return usage(),
+        },
         _ => return usage(),
     };
 
@@ -60,7 +194,6 @@ fn main() -> ExitCode {
         }
     }
 }
-
 fn request(addr: &str, method: &str, path: &str, body: &str) -> std::io::Result<(u16, String)> {
     let mut stream = TcpStream::connect(addr)?;
     // Quiesce waits for in-flight commits (milliseconds); be generous anyway.

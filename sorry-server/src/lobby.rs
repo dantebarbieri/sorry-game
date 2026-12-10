@@ -47,6 +47,9 @@ pub struct Lobby {
     pub accounts: Option<Arc<Accounts>>,
     /// Matchmaking `request_id` → room code, for idempotent `CreateRoom`.
     pub queue_requests: DashMap<uuid::Uuid, String>,
+    /// Deploy drain (`game-admin drain on`): no new rooms, live games
+    /// continue untouched.
+    pub draining: std::sync::atomic::AtomicBool,
 }
 
 fn slot_account(player: Option<&Player>) -> Option<SlotAccount> {
@@ -73,7 +76,21 @@ impl Lobby {
             store,
             accounts: None,
             queue_requests: DashMap::new(),
+            draining: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    pub fn is_draining(&self) -> bool {
+        self.draining.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn set_draining(&self, on: bool) {
+        self.draining.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Quiesced or draining: new rooms are refused with [`UPDATING`].
+    pub fn refusing_new_rooms(&self) -> bool {
+        self.store.is_paused() || self.is_draining()
     }
 
     pub fn with_accounts(mut self, accounts: Option<Arc<Accounts>>) -> Self {
@@ -107,7 +124,7 @@ impl Lobby {
         if self.rooms.len() >= self.max_rooms {
             return Err("Server is at maximum room capacity".to_string());
         }
-        if self.store.is_paused() {
+        if self.refusing_new_rooms() {
             return Err(UPDATING.to_string());
         }
 

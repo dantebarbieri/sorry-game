@@ -96,7 +96,30 @@ fn mark_unrecoverable(lobby: &Lobby, local_ref: &str, why: &str) {
     }
 }
 
-fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
+/// Replay an active game's stored log with this engine: `rules_rev` must
+/// match [`RULES_REV`], and every step must reproduce its stored
+/// `state_hash`. The log must not end in a finished game (that would have
+/// been recorded with a replay). Shared by resume and `check-compat`.
+pub fn replay_active_log(
+    store: &store::Store,
+    rec: &GameRoomRecord,
+) -> Result<(InteractiveGame, Vec<PlayerAction>), String> {
+    let (game, log) = replay_log(store, rec)?;
+    if matches!(
+        game.action_needed(),
+        sorry_core::ActionNeeded::GameOver { .. }
+    ) {
+        return Err("log ends in a finished game but no replay was recorded".to_string());
+    }
+    Ok((game, log))
+}
+
+/// Replay a stored log (any status), verifying `rules_rev` and every
+/// `state_hash`.
+pub fn replay_log(
+    store: &store::Store,
+    rec: &GameRoomRecord,
+) -> Result<(InteractiveGame, Vec<PlayerAction>), String> {
     if rec.rules_rev != RULES_REV {
         return Err(format!(
             "rules_rev {} does not match engine {RULES_REV}",
@@ -108,8 +131,7 @@ fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
         return Err("seat count mismatch".to_string());
     }
 
-    let records = lobby
-        .store
+    let records = store
         .actions(&rec.local_ref)
         .map_err(|e| format!("reading actions: {e}"))?;
     let mut game = InteractiveGame::new_with_strategy_names(
@@ -132,12 +154,12 @@ fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
         }
         log.push(action);
     }
-    if matches!(
-        game.action_needed(),
-        sorry_core::ActionNeeded::GameOver { .. }
-    ) {
-        return Err("log ends in a finished game but no replay was recorded".to_string());
-    }
+    Ok((game, log))
+}
+
+fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
+    let (game, log) = replay_active_log(&lobby.store, rec)?;
+    let cfg = &rec.config;
 
     let mut room = Room::new(
         rec.room_code.clone(),
