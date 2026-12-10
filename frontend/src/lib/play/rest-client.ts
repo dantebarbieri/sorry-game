@@ -35,9 +35,25 @@ export interface RoomInfoResponse {
 	phase: string;
 }
 
+export interface AccountsMeta {
+	/** Browser-facing accounts origin (AccountsClient({ origin })). */
+	public_url: string;
+	/** Pool rated games report to, e.g. `sorry:ffa4-playout`. */
+	rated_pool: string;
+}
+
 export interface MetaResponse {
 	available_rules: string[];
 	available_strategies: string[];
+	/** Present only when the server has shared accounts enabled. */
+	accounts?: AccountsMeta;
+}
+
+/** A room where the signed-in account holds a seat. */
+export interface MyRoom {
+	room_code: string;
+	phase: string;
+	player_index: number;
 }
 
 // Resolution order for the default server URL:
@@ -64,12 +80,21 @@ export const DEFAULT_SERVER_URL =
 				? window.location.origin
 				: 'http://localhost:8080';
 
-async function rpc<T>(method: string, path: string, body?: unknown, base: string = DEFAULT_SERVER_URL): Promise<T> {
+async function rpc<T>(
+	method: string,
+	path: string,
+	body?: unknown,
+	base: string = DEFAULT_SERVER_URL,
+	bearer?: string | null
+): Promise<T> {
+	const headers: Record<string, string> = {};
+	if (body) headers['content-type'] = 'application/json';
+	if (bearer) headers['authorization'] = `Bearer ${bearer}`;
 	let res: Response;
 	try {
 		res = await fetch(`${base}${path}`, {
 			method,
-			headers: body ? { 'content-type': 'application/json' } : undefined,
+			headers,
 			body: body ? JSON.stringify(body) : undefined
 		});
 	} catch (e) {
@@ -84,16 +109,28 @@ async function rpc<T>(method: string, path: string, body?: unknown, base: string
 	return (await res.json()) as T;
 }
 
-export function createRoom(req: CreateRoomRequest, base?: string) {
-	return rpc<CreateRoomResponse>('POST', '/api/rooms', req, base);
+// `bearer` is an accounts game token; when present the server binds the
+// seat to that account (and takes the display name from it).
+export function createRoom(req: CreateRoomRequest, base?: string, bearer?: string | null) {
+	return rpc<CreateRoomResponse>('POST', '/api/rooms', req, base, bearer);
 }
 
-export function joinRoom(code: string, req: JoinRoomRequest, base?: string) {
-	return rpc<JoinRoomResponse>('POST', `/api/rooms/${code}/join`, req, base);
+export function joinRoom(code: string, req: JoinRoomRequest, base?: string, bearer?: string | null) {
+	return rpc<JoinRoomResponse>('POST', `/api/rooms/${code}/join`, req, base, bearer);
 }
 
-export function spectateRoom(code: string, req: SpectateRoomRequest, base?: string) {
-	return rpc<SpectateRoomResponse>('POST', `/api/rooms/${code}/spectate`, req, base);
+export function spectateRoom(
+	code: string,
+	req: SpectateRoomRequest,
+	base?: string,
+	bearer?: string | null
+) {
+	return rpc<SpectateRoomResponse>('POST', `/api/rooms/${code}/spectate`, req, base, bearer);
+}
+
+/** Rooms where the signed-in account holds a seat (accounts mode only). */
+export function myRooms(bearer: string, base?: string) {
+	return rpc<MyRoom[]>('GET', '/api/me/rooms', undefined, base, bearer);
 }
 
 export function roomInfo(code: string, base?: string) {

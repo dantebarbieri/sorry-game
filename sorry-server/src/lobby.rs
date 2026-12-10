@@ -5,10 +5,14 @@ use dashmap::DashMap;
 use rand::Rng;
 use tokio::sync::Mutex;
 
+use game_accounts::auth::Player;
+use game_accounts::protocol::{AbandonReason, Terminal};
+
+use crate::accounts::Accounts;
 use crate::messages::{PlayerSlotType, ServerMessage};
-use crate::room::{BroadcastTarget, Room, RoomPhase, SharedRoom};
+use crate::room::{BroadcastTarget, Room, RoomPhase, SharedRoom, SlotAccount};
 use crate::session::SessionToken;
-use crate::store::{self, Store};
+use crate::store::{self, LedgerStage, Store};
 
 const ROOM_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_LEN: usize = 6;
@@ -39,6 +43,15 @@ pub struct Lobby {
     pub sessions: DashMap<String, SessionRef>,
     pub max_rooms: usize,
     pub store: Arc<Store>,
+    /// Accounts integration; `None` (the default) keeps anonymous play.
+    pub accounts: Option<Arc<Accounts>>,
+}
+
+fn slot_account(player: Option<&Player>) -> Option<SlotAccount> {
+    player.map(|p| SlotAccount {
+        id: p.id,
+        guest: p.guest,
+    })
 }
 
 impl Lobby {
@@ -56,7 +69,13 @@ impl Lobby {
             sessions: DashMap::new(),
             max_rooms,
             store,
+            accounts: None,
         }
+    }
+
+    pub fn with_accounts(mut self, accounts: Option<Arc<Accounts>>) -> Self {
+        self.accounts = accounts;
+        self
     }
 
     fn generate_code(&self) -> String {
@@ -77,6 +96,7 @@ impl Lobby {
         player_name: String,
         num_players: usize,
         rules: Option<String>,
+        account: Option<&Player>,
     ) -> Result<(String, SessionToken, usize), String> {
         if !(2..=4).contains(&num_players) {
             return Err("Player count must be 2-4".to_string());
@@ -92,9 +112,12 @@ impl Lobby {
         let token = SessionToken::new();
         let player_index = 0;
 
-        let mut room = Room::new(code.clone(), player_name, num_players, rules);
+        let name = account.map_or(player_name, |p| p.name.clone());
+        let mut room = Room::new(code.clone(), name, num_players, rules);
         room.players[player_index].session_token = Some(token.clone());
+        room.players[player_index].account = slot_account(account);
         room.store = Some(self.store.clone());
+        room.accounts = self.accounts.clone();
 
         let shared = Arc::new(Mutex::new(room));
         self.rooms.insert(code.clone(), shared);
@@ -113,9 +136,23 @@ impl Lobby {
         &self,
         code: &str,
         player_name: String,
+        account: Option<&Player>,
     ) -> Result<(SessionToken, usize), String> {
         let room_ref = self.rooms.get(code).ok_or("Room not found")?.clone();
         let mut room = room_ref.lock().await;
+
+        // A signed-in player who already holds a seat gets it back (any
+        // phase), e.g. from another device or after clearing storage.
+        if let Some(player) = account
+            && let Some((slot, token)) = room.players.iter().enumerate().find_map(|(i, p)| {
+                (p.account.is_some_and(|a| a.id == player.id))
+                    .then(|| p.session_token.clone())
+                    .flatten()
+                    .map(|t| (i, t))
+            })
+        {
+            return Ok((token, slot));
+        }
 
         if room.phase != RoomPhase::Lobby {
             return Err("Game already started".to_string());
@@ -126,7 +163,9 @@ impl Lobby {
             .ok_or("Room is full (all slots are taken by human players)")?;
 
         let token = SessionToken::new();
+        let player_name = account.map_or(player_name, |p| p.name.clone());
         room.players[slot].name = player_name.clone();
+        room.players[slot].account = slot_account(account);
         room.players[slot].slot_type = PlayerSlotType::Human;
         room.players[slot].session_token = Some(token.clone());
         room.players[slot].connected = false;
@@ -163,12 +202,14 @@ impl Lobby {
         &self,
         code: &str,
         player_name: String,
+        account: Option<&Player>,
     ) -> Result<(SessionToken, usize), String> {
         let room_ref = self.rooms.get(code).ok_or("Room not found")?.clone();
         let mut room = room_ref.lock().await;
 
         let token = SessionToken::new();
-        let idx = room.add_spectator(player_name, token.clone());
+        let player_name = account.map_or(player_name, |p| p.name.clone());
+        let idx = room.add_spectator_with(player_name, token.clone(), slot_account(account));
 
         self.sessions.insert(
             token.to_string(),
@@ -192,7 +233,10 @@ impl Lobby {
     /// its duration to every room's timers. Returns the pause length.
     pub async fn release_quiesce(&self, generation: Option<u64>) -> Option<Duration> {
         let q = self.store.release(generation)?;
-        let paused = q.since.elapsed().min(q.until.saturating_duration_since(q.since));
+        let paused = q
+            .since
+            .elapsed()
+            .min(q.until.saturating_duration_since(q.since));
         let rooms: Vec<SharedRoom> = self.rooms.iter().map(|e| e.value().clone()).collect();
         for room in rooms {
             let mut guard = room.lock().await;
@@ -233,7 +277,11 @@ impl Lobby {
                 if should_remove {
                     if room.phase == RoomPhase::InGame
                         && let Some(local_ref) = &room.local_ref
-                        && let Err(e) = self.store.set_status(local_ref, store::STATUS_ABANDONED)
+                        && let Err(e) = self.store.set_status_with(
+                            local_ref,
+                            store::STATUS_ABANDONED,
+                            &abandon_stages(room.ledger.is_some()),
+                        )
                     {
                         tracing::warn!("Could not mark {local_ref} abandoned: {e}");
                     }
@@ -254,5 +302,17 @@ impl Lobby {
             self.rooms.remove(&code);
             tracing::info!("Cleaned up stale room: {code}");
         }
+    }
+}
+
+/// Ledger items for abandoning a game mid-play: an `Unrecoverable`
+/// terminal when it reports to accounts, nothing otherwise.
+pub fn abandon_stages(has_ledger: bool) -> Vec<LedgerStage> {
+    if has_ledger {
+        vec![LedgerStage::Terminal(Terminal::Abandon {
+            reason: AbandonReason::Unrecoverable,
+        })]
+    } else {
+        Vec::new()
     }
 }

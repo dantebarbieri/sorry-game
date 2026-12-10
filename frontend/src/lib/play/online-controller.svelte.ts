@@ -6,12 +6,14 @@ import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 import type { PlayController, PlaySetup } from './types';
 import { DEFAULT_SETUP } from './types';
 import {
+	CLOSE_REVOKED,
 	RoomWsClient,
 	type PlayerView,
 	type RoomLobbyState,
 	type ServerMessage
 } from './ws-client';
 import { wsUrl } from './rest-client';
+import { gameToken } from './accounts.svelte';
 import { PausedResender } from './paused-resender';
 
 function playerViewToGameState(pv: PlayerView): GameStateView {
@@ -124,6 +126,14 @@ export class OnlineController implements PlayController {
 			onStatusChange: (s) => {
 				if (s === 'open') this.#status = 'connected';
 				else if (s === 'closed' || s === 'error') this.#status = 'closed';
+			},
+			helloToken: role === 'player' ? gameToken : undefined,
+			onAuthClose: (closeCode, reason) => {
+				this.#error =
+					closeCode === CLOSE_REVOKED
+						? 'Your accounts session ended. Sign in again, then rejoin.'
+						: `This seat belongs to a different account${reason ? ` (${reason})` : ''}. Sign in with that account to rejoin.`;
+				this.#status = 'closed';
 			}
 		});
 		this.#ws.connect();
@@ -217,6 +227,10 @@ export class OnlineController implements PlayController {
 	}
 	setTurnTimer(secs: number | null) {
 		this.#ws?.send({ type: 'SetTurnTimer', secs });
+	}
+	/** Host-only; the server rejects it unless accounts are enabled. */
+	setRated(rated: boolean) {
+		this.#ws?.send({ type: 'SetRated', rated });
 	}
 	startGame() {
 		this.#resender.send({ type: 'StartGame' });

@@ -13,11 +13,11 @@ use sorry_core::{InteractiveGame, PlayerAction, RULES_REV};
 use tokio::sync::Mutex;
 
 use crate::AppState;
-use crate::lobby::{Lobby, SessionRef};
+use crate::lobby::{Lobby, SessionRef, abandon_stages};
 use crate::messages::PlayerSlotType;
-use crate::room::{Room, RoomPhase, SharedRoom};
+use crate::room::{Room, RoomPhase, SharedRoom, SlotAccount};
 use crate::session::SessionToken;
-use crate::store::{self, GameRoomRecord};
+use crate::store::{self, GameRoomRecord, LedgerMode};
 use crate::strategies::make_rules;
 
 /// Rebuild rooms for every resumable game. Returns the restored rooms so
@@ -85,7 +85,13 @@ pub async fn resume_games(state: &AppState) -> usize {
 
 fn mark_unrecoverable(lobby: &Lobby, local_ref: &str, why: &str) {
     tracing::warn!(%local_ref, "Game not resumable: {why}");
-    if let Err(e) = lobby.store.set_status(local_ref, store::STATUS_UNRECOVERABLE) {
+    // Abandon any accounts ledger entry in the same transaction (a no-op
+    // when the game never reported to accounts).
+    if let Err(e) = lobby.store.set_status_with(
+        local_ref,
+        store::STATUS_UNRECOVERABLE,
+        &abandon_stages(true),
+    ) {
         tracing::error!(%local_ref, "Could not mark unrecoverable: {e}");
     }
 }
@@ -117,8 +123,8 @@ fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
         if r.idx != i as u64 {
             return Err(format!("action log gap at {i} (found idx {})", r.idx));
         }
-        let action: PlayerAction = serde_json::from_str(&r.action_json)
-            .map_err(|e| format!("action {i}: {e}"))?;
+        let action: PlayerAction =
+            serde_json::from_str(&r.action_json).map_err(|e| format!("action {i}: {e}"))?;
         game.apply_action(action.clone())
             .map_err(|e| format!("action {i} rejected on replay: {e}"))?;
         if game.state_hash() != r.state_hash {
@@ -126,7 +132,10 @@ fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
         }
         log.push(action);
     }
-    if matches!(game.action_needed(), sorry_core::ActionNeeded::GameOver { .. }) {
+    if matches!(
+        game.action_needed(),
+        sorry_core::ActionNeeded::GameOver { .. }
+    ) {
         return Err("log ends in a finished game but no replay was recorded".to_string());
     }
 
@@ -153,6 +162,26 @@ fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
         slot.connected = false;
         slot.disconnected_at = Some(now);
     }
+    // Signed-in humans keep their account (including a forfeited seat a
+    // bot took over); ordinary bot seats derive theirs from the strategy.
+    for (i, (slot, seat)) in room.players.iter_mut().zip(&rec.seats).enumerate() {
+        let human = seat.kind == "Human" || cfg.forfeits.iter().any(|(s, _)| *s == i);
+        slot.account = seat.account_id.filter(|_| human).map(|id| SlotAccount {
+            id,
+            guest: seat.guest,
+        });
+    }
+    if cfg.ledger.is_some() && lobby.accounts.is_none() {
+        // Without the accounts client the ledger can't be delivered; still
+        // resume the game, it will be reported once accounts are back.
+        tracing::warn!(local_ref = %rec.local_ref, "ledger game resumed without accounts");
+    }
+    room.accounts = lobby.accounts.clone();
+    room.ledger = cfg.ledger;
+    room.rated = cfg.ledger == Some(LedgerMode::Rated);
+    room.started_at = cfg.started_at;
+    room.forfeits = cfg.forfeits.clone();
+    room.finished_reported = cfg.finished_reported.clone();
     room.creator = cfg.creator.min(cfg.num_players.saturating_sub(1));
     room.turn_timer_secs = cfg.turn_timer_secs;
     room.store = Some(lobby.store.clone());
@@ -165,4 +194,39 @@ fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
     room.touch();
     room.reset_turn_start();
     Ok(room)
+}
+
+/// Abandon (Unrecoverable) every open ledger entry whose game is not live
+/// after resume (§8.5): it can never finish, so it must not stay open.
+pub async fn recover_ledger(state: &AppState, accounts: &crate::accounts::Accounts) {
+    let live: std::collections::HashSet<String> = {
+        let rooms: Vec<_> = state
+            .lobby
+            .rooms
+            .iter()
+            .map(|e| e.value().clone())
+            .collect();
+        let mut live = std::collections::HashSet::new();
+        for room in rooms {
+            if let Some(r) = room.lock().await.local_ref.clone() {
+                live.insert(r);
+            }
+        }
+        live
+    };
+    let entries = match accounts.client.store().ledger_entries().await {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::error!("Could not read accounts ledger: {e}");
+            return;
+        }
+    };
+    for (id, entry) in entries {
+        let resumable = live.contains(&id.to_string());
+        if entry.terminal.is_none()
+            && let Err(e) = accounts.client.store().recover(id, resumable).await
+        {
+            tracing::error!(local_ref = %id, "Ledger recovery failed: {e}");
+        }
+    }
 }

@@ -1,10 +1,13 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import {
 		createRoom,
 		joinRoom,
 		spectateRoom,
+		meta,
+		myRooms,
 		DEFAULT_SERVER_URL,
+		type MyRoom,
 		type CreateRoomResponse,
 		type JoinRoomResponse,
 		type SpectateRoomResponse
@@ -13,6 +16,9 @@
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
 	import OnlineReplayButton from './OnlineReplayButton.svelte';
+	import { AccountChip, SignInDialog } from '@danteb/accounts-svelte';
+	import type { AccountState } from '@danteb/accounts-client';
+	import { accounts, configureAccounts, gameToken } from '#lib/play/accounts.svelte.ts';
 
 	interface Props {
 		controller: OnlineController;
@@ -41,8 +47,57 @@
 	let rulesChoice = $state('Standard');
 	let roomCode = $state('');
 	let error = $state<string | null>(null);
+	let signInOpen = $state(false);
+	let account = $state<AccountState | null>(null);
+	let resumable = $state<MyRoom[]>([]);
+
+	// Accounts are enabled only when the server advertises them in /api/meta.
+	async function probeAccounts(base: string) {
+		try {
+			configureAccounts((await meta(base)).accounts);
+		} catch {
+			configureAccounts(null);
+		}
+	}
+
+	$effect(() => {
+		const c = accounts.client;
+		if (!c) {
+			account = null;
+			return;
+		}
+		account = c.getState();
+		return c.subscribe(() => (account = c.getState()));
+	});
+
+	const signedIn = $derived(account?.account ?? null);
+
+	$effect(() => {
+		const name = signedIn?.name;
+		if (name) untrack(() => !playerName.trim() && (playerName = name));
+	});
+
+	// Rooms where this account already holds a seat (e.g. after switching
+	// devices or losing the tab).
+	$effect(() => {
+		const id = signedIn?.id;
+		const base = baseUrl;
+		if (!id || mode !== 'landing') {
+			resumable = [];
+			return;
+		}
+		void gameToken().then(async (bearer) => {
+			if (!bearer) return;
+			try {
+				resumable = await myRooms(bearer, base);
+			} catch {
+				resumable = [];
+			}
+		});
+	});
 
 	onMount(async () => {
+		void probeAccounts(baseUrl);
 		const stored = loadSession();
 		if (stored) {
 			await controller.connect(
@@ -99,7 +154,8 @@
 		try {
 			const res: CreateRoomResponse = await createRoom(
 				{ player_name: playerName.trim(), num_players: numPlayers, rules: rulesChoice },
-				baseUrl
+				baseUrl,
+				await gameToken()
 			);
 			const session: Session = {
 				baseUrl,
@@ -118,16 +174,22 @@
 		}
 	}
 
-	async function doJoin() {
-		if (!playerName.trim() || !roomCode.trim()) {
+	async function doJoin(codeOverride?: string) {
+		const rawCode = codeOverride ?? roomCode;
+		if (!playerName.trim() || !rawCode.trim()) {
 			error = 'Enter name and room code';
 			return;
 		}
 		error = null;
 		mode = 'joining';
 		try {
-			const code = roomCode.trim().toUpperCase();
-			const res: JoinRoomResponse = await joinRoom(code, { player_name: playerName.trim() }, baseUrl);
+			const code = rawCode.trim().toUpperCase();
+			const res: JoinRoomResponse = await joinRoom(
+				code,
+				{ player_name: playerName.trim() },
+				baseUrl,
+				await gameToken()
+			);
 			const session: Session = {
 				baseUrl,
 				code,
@@ -157,7 +219,8 @@
 			const res: SpectateRoomResponse = await spectateRoom(
 				code,
 				{ player_name: playerName.trim() },
-				baseUrl
+				baseUrl,
+				await gameToken()
 			);
 			const session: Session = {
 				baseUrl,
@@ -219,14 +282,25 @@
 
 {#if mode !== 'connected'}
 	<div class="landing">
-		<h2>Online play</h2>
+		<div class="title-row">
+			<h2>Online play</h2>
+			{#if accounts.client}
+				<AccountChip client={accounts.client} onSignIn={() => (signInOpen = true)} />
+				<SignInDialog client={accounts.client} bind:open={signInOpen} />
+			{/if}
+		</div>
 		<p class="hint">
 			Create or join a room served by a local <code>sorry-server</code> (default:
 			<code>{DEFAULT_SERVER_URL}</code>).
 		</p>
 		<label>
 			Server URL
-			<input type="text" bind:value={baseUrl} placeholder="http://localhost:3030" />
+			<input
+				type="text"
+				bind:value={baseUrl}
+				placeholder="http://localhost:3030"
+				onchange={() => probeAccounts(baseUrl)}
+			/>
 		</label>
 		<label>
 			Your name
@@ -266,7 +340,7 @@
 						style:text-transform="uppercase"
 					/>
 				</label>
-				<button class="primary" onclick={doJoin} disabled={mode !== 'landing'}>Join</button>
+				<button class="primary" onclick={() => doJoin()} disabled={mode !== 'landing'}>Join</button>
 			</fieldset>
 
 			<fieldset>
@@ -277,6 +351,19 @@
 				</button>
 			</fieldset>
 		</div>
+
+		{#if resumable.length > 0}
+			<fieldset>
+				<legend>Your rooms</legend>
+				{#each resumable as r (r.room_code)}
+					<div class="resume-row">
+						<code>{r.room_code}</code>
+						<span class="hint">{r.phase} · {PLAYER_NAMES[r.player_index] ?? `P${r.player_index}`}</span>
+						<button onclick={() => doJoin(r.room_code)} disabled={mode !== 'landing'}>Rejoin</button>
+					</div>
+				{/each}
+			</fieldset>
+		{/if}
 
 		{#if error}
 			<p class="err">{error}</p>
@@ -290,6 +377,11 @@
 					{lobby.room_code}
 				</button>
 				<span class="phase">{phase}</span>
+				{#if lobby.ledger === 'rated'}
+					<span class="badge-rated" title="Reported to {accounts.info?.rated_pool ?? 'ratings'}">Rated</span>
+				{:else if lobby.ledger === 'casual'}
+					<span class="badge-casual" title="Recorded to your account history">Casual</span>
+				{/if}
 			</div>
 			<div class="lobby-actions">
 				{#if isSpectator}
@@ -311,6 +403,22 @@
 				<button onclick={disconnect}>Leave</button>
 			</div>
 		</header>
+
+		{#if accounts.client && isHost && phase === 'lobby'}
+			<label class="rated-toggle">
+				<span>
+					<input
+						type="checkbox"
+						checked={lobby.rated ?? false}
+						onchange={(e) => controller.setRated((e.currentTarget as HTMLInputElement).checked)}
+					/>
+					Rated game
+				</span>
+				<span class="hint">
+					Play Out rules, 4 seats, a turn timer, and you (signed in, not a guest) against bots.
+				</span>
+			</label>
+		{/if}
 
 		<section class="slots">
 			{#each lobby.players as player (player.slot)}
@@ -493,6 +601,39 @@
 		padding: 0.2rem 0.5rem;
 		background: rgba(246, 196, 84, 0.12);
 		border-color: rgba(246, 196, 84, 0.5);
+	}
+	.title-row {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 1rem;
+		flex-wrap: wrap;
+	}
+	.resume-row {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+	}
+	.rated-toggle {
+		flex-direction: column;
+		gap: 0.15rem;
+		font-size: 0.9rem;
+	}
+	.badge-rated,
+	.badge-casual {
+		font-size: 0.7rem;
+		margin-left: 0.5rem;
+		padding: 0.1rem 0.45rem;
+		border-radius: 4px;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		border: 1px solid currentColor;
+	}
+	.badge-rated {
+		background: rgba(246, 196, 84, 0.25);
+	}
+	.badge-casual {
+		opacity: 0.7;
 	}
 	.badge-spec {
 		font-size: 0.75rem;

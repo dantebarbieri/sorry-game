@@ -6,23 +6,49 @@ use sorry_core::{PlayerAction, PlayerView};
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum ClientMessage {
-    ConfigureSlot { slot: usize, player_type: String },
-    SetNumPlayers { num_players: usize },
-    SetRules { rules: String },
-    KickPlayer { slot: usize },
-    PromoteHost { slot: usize },
-    SetTurnTimer { secs: Option<u64> },
+    ConfigureSlot {
+        slot: usize,
+        player_type: String,
+    },
+    SetNumPlayers {
+        num_players: usize,
+    },
+    SetRules {
+        rules: String,
+    },
+    KickPlayer {
+        slot: usize,
+    },
+    PromoteHost {
+        slot: usize,
+    },
+    SetTurnTimer {
+        secs: Option<u64>,
+    },
     StartGame,
-    Action { action: PlayerAction },
+    Action {
+        action: PlayerAction,
+    },
     PlayAgain,
     ReturnToLobby,
     /// Seated player or spectator takes an Empty/Bot slot. For seated
     /// players, their old slot becomes Empty; for spectators, they leave
     /// the spectator list. Lobby phase only.
-    TakeSlot { slot: usize },
+    TakeSlot {
+        slot: usize,
+    },
     /// Seated player drops to the spectator list; their slot becomes
     /// Empty. Lobby phase only.
     BecomeSpectator,
+    /// Host marks the next game rated (accounts mode only).
+    SetRated {
+        rated: bool,
+    },
+    /// Accounts Hello (§8.3). Consumed as the first frame on account-bound
+    /// seats; ignored anywhere else.
+    Hello {
+        token: String,
+    },
     Ping,
 }
 
@@ -127,6 +153,12 @@ pub struct RoomLobbyState {
     /// `GET /api/replays/{ref}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_replay_ref: Option<String>,
+    /// Host asked for a rated game (accounts mode only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rated: bool,
+    /// How the current/last game reports to accounts: "rated" or "casual".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<crate::store::LedgerMode>,
 }
 
 // REST DTOs
@@ -180,4 +212,24 @@ pub struct SpectateRoomResponse {
 pub struct MetaResponse {
     pub available_rules: Vec<String>,
     pub available_strategies: Vec<String>,
+    /// Present only when accounts are enabled; the browser signs in at
+    /// `public_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<AccountsMeta>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AccountsMeta {
+    pub public_url: String,
+    /// Pool rated games report to.
+    pub rated_pool: String,
+}
+
+/// A room where the signed-in account holds a seat (`GET /api/me/rooms`).
+#[derive(Debug, Serialize)]
+pub struct MyRoom {
+    pub room_code: String,
+    pub phase: String,
+    pub player_index: usize,
+    pub session_token: String,
 }

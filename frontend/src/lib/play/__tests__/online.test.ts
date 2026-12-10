@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseReplayBundle, REPLAY_FORMAT } from '../replay-bundle.ts';
-import { CLOSE_SERVICE_RESTART, reconnectDelayMs } from '../ws-client.ts';
+import {
+	CLOSE_REVOKED,
+	CLOSE_SERVICE_RESTART,
+	RoomWsClient,
+	reconnectDelayMs
+} from '../ws-client.ts';
 
 function bundle(overrides: Record<string, unknown> = {}) {
 	return {
@@ -39,5 +44,60 @@ describe('reconnectDelayMs', () => {
 		expect(reconnectDelayMs(1006, 0)).toBe(2000);
 		expect(reconnectDelayMs(1006, 2)).toBe(8000);
 		expect(reconnectDelayMs(1006, 20)).toBe(30_000);
+	});
+});
+
+class FakeSocket {
+	static OPEN = 1;
+	static instances: FakeSocket[] = [];
+	readyState = 0;
+	sent: string[] = [];
+	onopen: (() => unknown) | null = null;
+	onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+	onmessage = null;
+	onerror = null;
+	constructor(public url: string) {
+		FakeSocket.instances.push(this);
+	}
+	send(data: string) {
+		this.sent.push(data);
+	}
+	close() {}
+	async open() {
+		this.readyState = FakeSocket.OPEN;
+		await this.onopen?.();
+	}
+}
+
+describe('RoomWsClient accounts', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+		FakeSocket.instances = [];
+	});
+
+	it('sends Hello as the first frame when a token is available', async () => {
+		vi.stubGlobal('WebSocket', FakeSocket);
+		const ws = new RoomWsClient({
+			url: 'ws://x',
+			onMessage: () => {},
+			heartbeatMs: 0,
+			helloToken: async () => 'tok'
+		});
+		ws.connect();
+		await FakeSocket.instances[0].open();
+		expect(FakeSocket.instances[0].sent).toEqual([JSON.stringify({ type: 'Hello', token: 'tok' })]);
+	});
+
+	it('stops reconnecting on an auth close', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('WebSocket', FakeSocket);
+		const onAuthClose = vi.fn();
+		const ws = new RoomWsClient({ url: 'ws://x', onMessage: () => {}, heartbeatMs: 0, onAuthClose });
+		ws.connect();
+		FakeSocket.instances[0].onclose?.({ code: CLOSE_REVOKED, reason: 'revoked' });
+		vi.advanceTimersByTime(60_000);
+		expect(onAuthClose).toHaveBeenCalledWith(CLOSE_REVOKED, 'revoked');
+		expect(FakeSocket.instances).toHaveLength(1);
 	});
 });

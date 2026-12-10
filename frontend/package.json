@@ -24,9 +24,21 @@
 		"vitest": "^5.1.2"
 	},
 	"dependencies": {
+		"@danteb/accounts-client": "file:vendor/danteb-accounts-client-0.1.0.tgz",
+		"@danteb/accounts-svelte": "file:vendor/danteb-accounts-svelte-0.1.0.tgz",
 		"three": "^0.170.0"
 	},
 	"packageManager": "pnpm@9.15.9",
+	"pnpm": {
+		"overrides": {
+			"@danteb/accounts-client": "file:vendor/danteb-accounts-client-0.1.0.tgz"
+		}
+	},
+	"pnpm": {
+		"overrides": {
+			"@danteb/accounts-client": "file:vendor/danteb-accounts-client-0.1.0.tgz"
+		}
+	},
 	"imports": {
 		"#lib/*": "./src/lib/*"
 	}
