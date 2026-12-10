@@ -146,42 +146,14 @@ pub struct SeatAccount {
     pub guest: bool,
 }
 
-/// Decide whether a game is reported and how. `seats` is `None` for any
-/// seat without an account. Rated needs exactly one full-account human
-/// against bot accounts (`rated_bots`); casual needs every seat bound.
-pub fn ledger_mode(
-    rated_requested: bool,
-    rules: &str,
-    seats: &[Option<SeatAccount>],
-    turn_timer_secs: Option<u64>,
-) -> Result<Option<LedgerMode>, String> {
+/// Decide whether a host-created game is reported. `seats` is `None` for
+/// any seat without an account. Host rooms are only ever casual: rated
+/// games come solely from matchmaking with four humans, and any game with
+/// a bot seat is casual (bots carry ratings for comparison only).
+pub fn ledger_mode(rules: &str, seats: &[Option<SeatAccount>]) -> Option<LedgerMode> {
     let all_bound = seats.iter().all(Option::is_some);
-    let eligible = rules == LEDGER_RULES && seats.len() == LEDGER_SEATS && all_bound;
-    if !rated_requested {
-        return Ok(eligible.then_some(LedgerMode::Casual));
-    }
-    if rules != LEDGER_RULES {
-        return Err("Rated games use the Play Out rules".to_string());
-    }
-    if seats.len() != LEDGER_SEATS {
-        return Err("Rated games need 4 players".to_string());
-    }
-    if turn_timer_secs.is_none() {
-        return Err("Rated games need a turn timer".to_string());
-    }
-    let Some(seats) = seats.iter().cloned().collect::<Option<Vec<_>>>() else {
-        return Err(
-            "Every seat in a rated game needs an account (sign in, or use bots)".to_string(),
-        );
-    };
-    let humans: Vec<_> = seats.iter().filter(|s| !s.bot).collect();
-    if humans.len() != 1 {
-        return Err("Rated games are one signed-in player against bots".to_string());
-    }
-    if humans[0].guest {
-        return Err("Guests can't play rated games".to_string());
-    }
-    Ok(Some(LedgerMode::Rated))
+    (rules == LEDGER_RULES && seats.len() == LEDGER_SEATS && all_bound)
+        .then_some(LedgerMode::Casual)
 }
 
 pub fn open_match(
@@ -197,11 +169,7 @@ pub fn open_match(
         local_ref,
         pool: if rated { RATED_POOL } else { CASUAL_POOL }.to_string(),
         rules_version: sorry_core::RULES_REV.to_string(),
-        source: if rated {
-            MatchSource::RatedBots
-        } else {
-            MatchSource::Room
-        },
+        source: MatchSource::Room,
         request_id: None,
         room_code: room_code.to_string(),
         seats: seats
@@ -368,44 +336,29 @@ mod tests {
 
     #[test]
     fn ledger_mode_rules() {
-        let rated = [
+        let vs_bots = [
             seat(false, false),
             seat(true, false),
             seat(true, false),
             seat(true, false),
         ];
-        assert_eq!(
-            ledger_mode(true, "PlayOut", &rated, Some(60)),
-            Ok(Some(LedgerMode::Rated))
-        );
-        assert!(ledger_mode(true, "Standard", &rated, Some(60)).is_err());
-        assert!(ledger_mode(true, "PlayOut", &rated, None).is_err());
-        let guest = [
-            seat(false, true),
-            seat(true, false),
-            seat(true, false),
-            seat(true, false),
-        ];
-        assert!(ledger_mode(true, "PlayOut", &guest, Some(60)).is_err());
+        // Host rooms never report rated, even one human against bots.
+        assert_eq!(ledger_mode("PlayOut", &vs_bots), Some(LedgerMode::Casual));
         let two_humans = [
             seat(false, false),
             seat(false, false),
             seat(true, false),
             seat(true, false),
         ];
-        assert!(ledger_mode(true, "PlayOut", &two_humans, Some(60)).is_err());
-        assert_eq!(
-            ledger_mode(false, "PlayOut", &two_humans, None),
-            Ok(Some(LedgerMode::Casual))
-        );
+        assert_eq!(ledger_mode("PlayOut", &two_humans), Some(LedgerMode::Casual));
         let unbound = [
             seat(false, false),
             None,
             seat(true, false),
             seat(true, false),
         ];
-        assert_eq!(ledger_mode(false, "PlayOut", &unbound, None), Ok(None));
-        assert_eq!(ledger_mode(false, "Standard", &two_humans, None), Ok(None));
+        assert_eq!(ledger_mode("PlayOut", &unbound), None);
+        assert_eq!(ledger_mode("Standard", &two_humans), None);
     }
 
     #[test]

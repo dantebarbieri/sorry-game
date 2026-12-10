@@ -475,20 +475,6 @@ async fn handle_player_message(
         // Only meaningful as the first frame on an account-bound seat.
         ClientMessage::Hello { .. } => PlayerOutcome::Nothing,
 
-        ClientMessage::SetRated { rated } => {
-            let mut room_guard = room.lock().await;
-            if player_index != room_guard.creator {
-                return PlayerOutcome::Reply(not_creator("change rated"));
-            }
-            match room_guard.set_rated(rated) {
-                Ok(()) => {
-                    room_guard.broadcast_lobby_state();
-                    PlayerOutcome::Nothing
-                }
-                Err(e) => PlayerOutcome::Reply(err("set_rated_error", e)),
-            }
-        }
-
         ClientMessage::ConfigureSlot { slot, player_type } => {
             let mut room_guard = room.lock().await;
             if player_index != room_guard.creator {

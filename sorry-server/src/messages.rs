@@ -40,10 +40,6 @@ pub enum ClientMessage {
     /// Seated player drops to the spectator list; their slot becomes
     /// Empty. Lobby phase only.
     BecomeSpectator,
-    /// Host marks the next game rated (accounts mode only).
-    SetRated {
-        rated: bool,
-    },
     /// Accounts Hello (§8.3). Consumed as the first frame on account-bound
     /// seats; ignored anywhere else.
     Hello {
@@ -153,9 +149,6 @@ pub struct RoomLobbyState {
     /// `GET /api/replays/{ref}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_replay_ref: Option<String>,
-    /// Host asked for a rated game (accounts mode only).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub rated: bool,
     /// How the current/last game reports to accounts: "rated" or "casual".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger: Option<crate::store::LedgerMode>,

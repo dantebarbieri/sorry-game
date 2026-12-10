@@ -41,8 +41,6 @@ export interface RoomLobbyState {
 	last_winners: number[];
 	/** Ledger ref of the last finished game; see `fetchReplayBundle`. */
 	last_replay_ref?: string;
-	/** Host asked for a rated game (accounts mode only). */
-	rated?: boolean;
 	/** How the current/last game reports to accounts. */
 	ledger?: 'rated' | 'casual';
 	/** Matchmaking room status; seats are reserved and host controls locked. */
@@ -74,7 +72,6 @@ export type ClientMessage =
 	| { type: 'ReturnToLobby' }
 	| { type: 'TakeSlot'; slot: number }
 	| { type: 'BecomeSpectator' }
-	| { type: 'SetRated'; rated: boolean }
 	| { type: 'Hello'; token: string }
 	| { type: 'Ping' };
 

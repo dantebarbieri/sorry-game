@@ -17,7 +17,7 @@ use crate::lobby::{Lobby, SessionRef, abandon_stages};
 use crate::messages::PlayerSlotType;
 use crate::room::{Room, RoomPhase, SharedRoom, SlotAccount};
 use crate::session::SessionToken;
-use crate::store::{self, GameRoomRecord, LedgerMode};
+use crate::store::{self, GameRoomRecord};
 use crate::strategies::make_rules;
 
 /// Rebuild rooms for every resumable game. Returns the restored rooms so
@@ -200,7 +200,6 @@ fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
     }
     room.accounts = lobby.accounts.clone();
     room.ledger = cfg.ledger;
-    room.rated = cfg.ledger == Some(LedgerMode::Rated);
     room.started_at = cfg.started_at;
     room.forfeits = cfg.forfeits.clone();
     room.finished_reported = cfg.finished_reported.clone();
