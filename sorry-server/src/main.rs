@@ -99,6 +99,7 @@ async fn main() {
                 Ok(_) => a.reload_bots().await,
                 Err(e) => tracing::warn!("Could not refresh bot accounts: {e}"),
             }
+            sorry_server::queue::spawn_events(app_state.clone(), a.clone());
             let tasks = a.client.start();
             let bots = a.clone();
             tokio::spawn(async move {

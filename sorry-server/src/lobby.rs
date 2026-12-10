@@ -45,6 +45,8 @@ pub struct Lobby {
     pub store: Arc<Store>,
     /// Accounts integration; `None` (the default) keeps anonymous play.
     pub accounts: Option<Arc<Accounts>>,
+    /// Matchmaking `request_id` → room code, for idempotent `CreateRoom`.
+    pub queue_requests: DashMap<uuid::Uuid, String>,
 }
 
 fn slot_account(player: Option<&Player>) -> Option<SlotAccount> {
@@ -70,6 +72,7 @@ impl Lobby {
             max_rooms,
             store,
             accounts: None,
+            queue_requests: DashMap::new(),
         }
     }
 
@@ -78,7 +81,7 @@ impl Lobby {
         self
     }
 
-    fn generate_code(&self) -> String {
+    pub(crate) fn generate_code(&self) -> String {
         let mut rng = rand::rng();
         loop {
             let code: String = (0..ROOM_CODE_LEN)
@@ -151,11 +154,19 @@ impl Lobby {
                     .map(|t| (i, t))
             })
         {
+            // Matchmaking seats start with a placeholder name.
+            if room.queue.is_some() && room.phase == RoomPhase::Lobby {
+                room.players[slot].name = player.name.clone();
+                room.broadcast_lobby_state();
+            }
             return Ok((token, slot));
         }
 
         if room.phase != RoomPhase::Lobby {
             return Err("Game already started".to_string());
+        }
+        if room.queue.is_some() {
+            return Err("Room is reserved for matched players".to_string());
         }
 
         let slot = room

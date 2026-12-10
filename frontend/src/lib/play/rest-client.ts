@@ -40,6 +40,11 @@ export interface AccountsMeta {
 	public_url: string;
 	/** Pool rated games report to, e.g. `sorry:ffa4-playout`. */
 	rated_pool: string;
+	/** Matchmaking pool for unrated games. */
+	casual_pool: string;
+	/** Variant and rules revision matchmaking requests must name. */
+	variant: string;
+	rules_version: string;
 }
 
 export interface MetaResponse {

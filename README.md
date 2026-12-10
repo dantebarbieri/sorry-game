@@ -104,6 +104,8 @@ Behaviour when enabled:
 - A game is reported as **casual** when every seat has an account (bots use bot accounts) and the rules are Play Out with 4 seats.
 - The host can mark a game **rated** (pool `sorry:ffa4-playout`): Play Out, 4 seats, a turn timer, and exactly one full (non-guest) account against bots. A rated player disconnected on their turn for 2 minutes forfeits; a bot finishes their seat.
 - Bot accounts come from [`bots.json`](bots.json): register them with `accounts-admin bots sync --manifest bots.json`.
+- **Matchmaking** (design §10.2): signed-in players can queue for a rated (`sorry:ffa4-playout`, full accounts only) or casual (`sorry:casual-playout`) match from the online landing page. Accounts sends the server a `create_room` request; the server opens a Play Out room with the matched seats reserved and bots in the rest, and starts it (reporting `open_match` with the request id) once every matched player has joined. Rooms nobody fills by `join_deadline`, or that accounts cancels, are closed. Match links (`/rooms/{code}`) redirect to `/play?room={code}` and join automatically.
+- Each turn change posts a turn snapshot, and connected players report presence every 20 s. Realtime turn timers restart in full after a server restart, and quiesce pauses are credited back.
 
 ### Vendored accounts packages
 

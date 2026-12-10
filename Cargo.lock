@@ -825,6 +825,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "game-ratings"
+version = "0.1.0"
+source = "git+https://github.com/dantebarbieri/game-accounts?rev=6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4#6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "skillratings",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2247,6 +2259,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "skillratings"
+version = "0.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c75de08172202434c042e1054be14b05e57687f0a9ab8753f392d6501734f12a"
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2289,6 +2307,7 @@ dependencies = [
  "dashmap",
  "futures",
  "game-accounts",
+ "game-ratings",
  "rand 0.9.4",
  "reqwest",
  "rusqlite",
@@ -2622,7 +2641,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.2",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

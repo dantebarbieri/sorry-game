@@ -19,6 +19,33 @@ const SPECTATOR_AUTO_KICK_SECS: u64 = 300;
 const HOST_AUTO_PROMOTE_SECS: u64 = 10;
 const BOT_TURN_DELAY_MS: u64 = 500;
 const FORFEIT_POLL: Duration = Duration::from_secs(1);
+/// Presence heartbeat; accounts expires presence after 45 s without one.
+const PRESENCE_INTERVAL: Duration = Duration::from_secs(20);
+
+/// Best-effort presence for a connected, signed-in seat.
+async fn send_presence(room: &SharedRoom, account_id: uuid::Uuid) {
+    let (accounts, update) = {
+        let g = room.lock().await;
+        let Some(accounts) = g.accounts.clone() else {
+            return;
+        };
+        let in_game = g.phase == RoomPhase::InGame;
+        let update = game_accounts::protocol::PresenceUpdate {
+            account_id,
+            state: if in_game { "playing" } else { "in_lobby" }.to_string(),
+            room_code: Some(g.code.clone()),
+            joinable: g.phase == RoomPhase::Lobby
+                && g.queue.is_none()
+                && g.next_available_slot().is_some(),
+        };
+        (accounts, update)
+    };
+    tokio::spawn(async move {
+        if let Err(e) = accounts.client.presence(update).await {
+            tracing::debug!("presence not sent: {e}");
+        }
+    });
+}
 
 pub async fn handle_player_ws(
     ws: WebSocket,
@@ -111,12 +138,22 @@ pub async fn handle_player_ws(
     // messages for the remainder of the connection.
     let mut became_spectator: Option<String> = None;
     let mut shutdown_rx = state.shutdown.subscribe();
+    crate::queue::maybe_start(&state, &room).await;
+    // Signed-in seats report presence while connected (§10.2); it expires
+    // on the accounts side when the heartbeats stop.
+    let presence_account = authed.as_ref().map(|(p, _)| p.id);
+    let mut presence = tokio::time::interval(PRESENCE_INTERVAL);
 
     loop {
         tokio::select! {
             _ = shutdown_rx.changed() => {
                 send_restart_close(&mut ws_tx).await;
                 break;
+            }
+            _ = presence.tick(), if presence_account.is_some() && became_spectator.is_none() => {
+                if let Some(account_id) = presence_account {
+                    send_presence(&room, account_id).await;
+                }
             }
             ev = next_event(&mut authed) => {
                 if matches!(ev, Err(broadcast::error::RecvError::Closed)) {
@@ -410,6 +447,29 @@ async fn handle_player_message(
         }
     };
 
+    if !matches!(
+        msg,
+        ClientMessage::Ping | ClientMessage::Hello { .. } | ClientMessage::Action { .. }
+    ) {
+        let mut g = room.lock().await;
+        if g.queue.is_some() {
+            // After a matched game the room becomes an ordinary one.
+            if g.phase == RoomPhase::GameOver
+                && matches!(
+                    msg,
+                    ClientMessage::PlayAgain | ClientMessage::ReturnToLobby
+                )
+            {
+                g.queue = None;
+            } else {
+                return PlayerOutcome::Reply(err(
+                    "queue_room",
+                    "Matchmaking rooms can't be reconfigured".to_string(),
+                ));
+            }
+        }
+    }
+
     match msg {
         ClientMessage::Ping => PlayerOutcome::Reply(ServerMessage::Pong),
         // Only meaningful as the first frame on an account-bound seat.
@@ -654,6 +714,12 @@ async fn handle_spectator_message(
                     ));
                 }
             };
+            if room_guard.queue.is_some() {
+                return Some(err(
+                    "queue_room",
+                    "Matchmaking seats are reserved".to_string(),
+                ));
+            }
             match room_guard.spectator_take_slot(spec_idx, slot) {
                 Ok(new_slot) => {
                     state.lobby.sessions.insert(

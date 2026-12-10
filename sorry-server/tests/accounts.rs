@@ -154,7 +154,7 @@ async fn step(room: &SharedRoom) -> bool {
     true
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rated_game_reports_open_outcomes_and_result() {
     let env = Env::new().await;
     let lobby = env.lobby();
@@ -190,7 +190,7 @@ async fn rated_game_reports_open_outcomes_and_result() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rated_game_resumes_with_accounts_and_lost_game_is_abandoned() {
     let env = Env::new().await;
     let local_ref = {
@@ -231,7 +231,7 @@ async fn rated_game_resumes_with_accounts_and_lost_game_is_abandoned() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rated_requires_play_out_four_seats_and_bot_accounts() {
     let env = Env::new().await;
     let lobby = env.lobby();
@@ -295,7 +295,7 @@ async fn hello(addr: SocketAddr, code: &str, seat_token: &str, access: &str) -> 
     ws
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hello_binds_seat_and_revocation_closes_with_4401() {
     let env = Env::new().await;
     let addr = spawn(env.lobby()).await;
@@ -389,7 +389,7 @@ async fn hello_binds_seat_and_revocation_closes_with_4401() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_accounts_nothing_changes() {
     let addr = spawn(Lobby::new(10)).await;
     let http = reqwest::Client::new();
@@ -438,4 +438,309 @@ fn bot_manifest_covers_every_strategy() {
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         );
     }
+}
+
+async fn spawn_state(lobby: Lobby) -> (sorry_server::AppState, SocketAddr) {
+    let state = Arc::new(AppStateInner::new(lobby));
+    let app = build_app(state.clone(), None);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    (state, addr)
+}
+
+fn create_room_event(
+    request_id: Uuid,
+    humans: &[Uuid],
+    bots: &[Uuid],
+    pool: &str,
+    rated: bool,
+    join_deadline: Option<i64>,
+) -> AccountsEvent {
+    let seats = humans
+        .iter()
+        .map(|id| (id, false))
+        .chain(bots.iter().map(|id| (id, true)))
+        .enumerate()
+        .map(|(i, (id, bot))| game_accounts::protocol::Seat {
+            seat: i as u16,
+            account_id: *id,
+            bot,
+        })
+        .collect();
+    AccountsEvent::CreateRoom {
+        request_id,
+        seats,
+        pool: pool.into(),
+        rules_version: sorry_core::RULES_REV.to_string(),
+        variant: "PlayOut".into(),
+        rated,
+        time_control: game_accounts::protocol::TimeControl::Realtime { turn_secs: 60 },
+        start: game_accounts::protocol::RoomStart::OnJoin,
+        join_deadline,
+    }
+}
+
+/// The room-request acks posted so far, as `(request_id path, body)`.
+fn acks(env: &Env) -> Vec<(String, Value)> {
+    env.fake
+        .calls()
+        .into_iter()
+        .filter(|(m, p, _)| m == "POST" && p.starts_with("/internal/v1/room-requests/"))
+        .map(|(_, p, b)| (p, b.unwrap_or_default()))
+        .collect()
+}
+
+async fn join_queue_seat(http: &reqwest::Client, addr: SocketAddr, code: &str, access: &str) -> Ws {
+    let joined: Value = http
+        .post(format!("http://{addr}/api/rooms/{code}/join"))
+        .bearer_auth(access)
+        .json(&json!({"player_name": "ignored"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    hello(
+        addr,
+        code,
+        joined["session_token"].as_str().unwrap(),
+        access,
+    )
+    .await
+}
+
+async fn wait_for(ws: &mut Ws, ty: &str) -> Value {
+    loop {
+        let v = recv(ws).await.unwrap();
+        if v["type"] == ty {
+            return v;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queue_room_opens_with_accounts_once_everyone_joins() {
+    let env = Env::new().await;
+    let (state, addr) = spawn_state(env.lobby()).await;
+    let http = reqwest::Client::new();
+    let alice = env.claims("Alice");
+    let bob = env.claims("Bob");
+    let request_id = Uuid::new_v4();
+    let bots = [
+        env.accounts.bot_account("Greedy").unwrap(),
+        env.accounts.bot_account("Random").unwrap(),
+    ];
+    let event = create_room_event(
+        request_id,
+        &[alice.sub, bob.sub],
+        &bots,
+        RATED_POOL,
+        true,
+        None,
+    );
+    sorry_server::queue::handle_event(&state, &env.accounts, event.clone()).await;
+    // A redelivered request gets the same room.
+    sorry_server::queue::handle_event(&state, &env.accounts, event).await;
+    let acks = acks(&env);
+    assert_eq!(acks.len(), 2);
+    assert!(acks[0].0.ends_with(&request_id.to_string()));
+    assert_eq!(acks[0].1["state"], "created");
+    assert_eq!(acks[0].1, acks[1].1);
+    let code = acks[0].1["room_code"].as_str().unwrap().to_string();
+    assert_eq!(state.lobby.rooms.len(), 1);
+
+    // Seats are reserved: a stranger can't take one.
+    let mallory = env.fake.issuer.issue(&env.claims("Mallory"));
+    let refused = http
+        .post(format!("http://{addr}/api/rooms/{code}/join"))
+        .bearer_auth(&mallory)
+        .json(&json!({"player_name": "m"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 400);
+
+    let alice_token = env.fake.issuer.issue(&alice);
+    let mut a = join_queue_seat(&http, addr, &code, &alice_token).await;
+    let lobby_state = wait_for(&mut a, "RoomState").await;
+    assert_eq!(lobby_state["state"]["queue"], "waiting");
+    assert_eq!(lobby_state["state"]["players"][0]["name"], "Alice");
+    // Host controls are locked.
+    a.send(Message::Text(json!({"type": "StartGame"}).to_string()))
+        .await
+        .unwrap();
+    let e = wait_for(&mut a, "Error").await;
+    assert_eq!(e["code"], "queue_room");
+    assert!(
+        env.fake
+            .calls()
+            .iter()
+            .all(|(m, p, _)| !(m == "PUT" && p.contains("/matches/")))
+    );
+
+    let bob_token = env.fake.issuer.issue(&bob);
+    let mut b = join_queue_seat(&http, addr, &code, &bob_token).await;
+    wait_for(&mut a, "GameState").await;
+    wait_for(&mut b, "GameState").await;
+
+    let room = state.lobby.get_room(&code).unwrap();
+    let local_ref: Uuid = {
+        let g = room.lock().await;
+        assert_eq!(g.ledger, Some(LedgerMode::Rated));
+        g.local_ref.clone().unwrap().parse().unwrap()
+    };
+    let m = env.fake.match_state(local_ref).expect("match opened");
+    assert_eq!(m.open.source, game_accounts::protocol::MatchSource::Queue);
+    assert_eq!(m.open.request_id, Some(request_id));
+    assert_eq!(m.open.pool, RATED_POOL);
+    assert_eq!(m.open.seats.len(), 4);
+    assert!(m.open.seats[2].bot && m.open.seats[3].bot);
+
+    // The first turn is published as a snapshot.
+    let mut turn = false;
+    for _ in 0..50 {
+        turn = env
+            .fake
+            .calls()
+            .iter()
+            .any(|(_, p, _)| p.ends_with(&format!("{local_ref}/turn")));
+        if turn {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(turn, "turn snapshot posted: {:?}", env.fake.calls());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queue_room_closes_on_conflict_cancel_and_deadline() {
+    let env = Env::new().await;
+    let (state, _) = spawn_state(env.lobby()).await;
+    let bot = env.accounts.bot_account("Greedy").unwrap();
+
+    // 409 on open: the room closes.
+    let alice = env.claims("Alice");
+    let event = create_room_event(
+        Uuid::new_v4(),
+        &[alice.sub],
+        &[bot, bot, bot],
+        RATED_POOL,
+        true,
+        None,
+    );
+    sorry_server::queue::handle_event(&state, &env.accounts, event).await;
+    let code = acks(&env)[0].1["room_code"].as_str().unwrap().to_string();
+    let room = state.lobby.get_room(&code).unwrap();
+    room.lock().await.players[0].connected = true;
+    env.fake.fail_next(409);
+    sorry_server::queue::maybe_start(&state, &room).await;
+    for _ in 0..100 {
+        if state.lobby.get_room(&code).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(state.lobby.get_room(&code).is_none());
+    assert!(state.lobby.sessions.is_empty());
+
+    // CancelRoom before everyone arrives.
+    let request_id = Uuid::new_v4();
+    let event = create_room_event(
+        request_id,
+        &[Uuid::new_v4()],
+        &[bot, bot, bot],
+        "sorry:casual-playout",
+        false,
+        None,
+    );
+    sorry_server::queue::handle_event(&state, &env.accounts, event).await;
+    assert_eq!(state.lobby.rooms.len(), 1);
+    sorry_server::queue::handle_event(
+        &state,
+        &env.accounts,
+        AccountsEvent::CancelRoom { request_id },
+    )
+    .await;
+    assert!(state.lobby.rooms.is_empty());
+
+    // Nobody shows up before the join deadline.
+    let event = create_room_event(
+        Uuid::new_v4(),
+        &[Uuid::new_v4()],
+        &[bot, bot, bot],
+        RATED_POOL,
+        true,
+        Some(unix_now() + 1),
+    );
+    sorry_server::queue::handle_event(&state, &env.accounts, event).await;
+    assert_eq!(state.lobby.rooms.len(), 1);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(state.lobby.rooms.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queue_room_refuses_bad_requests() {
+    let env = Env::new().await;
+    let (state, _) = spawn_state(env.lobby()).await;
+    let bot = env.accounts.bot_account("Greedy").unwrap();
+    let human = Uuid::new_v4();
+    let cases = [
+        create_room_event(
+            Uuid::new_v4(),
+            &[human],
+            &[bot, bot, bot],
+            RATED_POOL,
+            false,
+            None,
+        ),
+        create_room_event(
+            Uuid::new_v4(),
+            &[human],
+            &[bot, bot],
+            RATED_POOL,
+            true,
+            None,
+        ),
+        create_room_event(
+            Uuid::new_v4(),
+            &[human, human],
+            &[bot, bot],
+            RATED_POOL,
+            true,
+            None,
+        ),
+        create_room_event(
+            Uuid::new_v4(),
+            &[human],
+            &[bot, bot, Uuid::new_v4()],
+            RATED_POOL,
+            true,
+            None,
+        ),
+        create_room_event(
+            Uuid::new_v4(),
+            &[human],
+            &[bot, bot, bot],
+            RATED_POOL,
+            true,
+            Some(unix_now() - 1),
+        ),
+    ];
+    for event in cases {
+        sorry_server::queue::handle_event(&state, &env.accounts, event).await;
+    }
+    let acks = acks(&env);
+    assert_eq!(acks.len(), 5);
+    assert!(acks.iter().all(|(_, b)| b["state"] == "failed"), "{acks:?}");
+    assert!(state.lobby.rooms.is_empty());
 }
