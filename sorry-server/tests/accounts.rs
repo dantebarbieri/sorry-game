@@ -8,16 +8,16 @@ use std::time::Duration;
 use futures::{SinkExt, StreamExt};
 use game_accounts::client::unix_now;
 use game_accounts::fake::FakeAccounts;
+use game_accounts::protocol::{MatchSource, RoomStart, Seat, TimeControl};
 use game_accounts::{
     AccessClaims, AccountKind, AccountsClient, AccountsEvent, BotProfile, EventEnvelope,
     OutcomeKind, Terminal,
 };
 use serde_json::{Value, json};
 use sorry_core::RandomStrategy;
-use game_accounts::protocol::{MatchSource, RoomStart, Seat, TimeControl};
 use sorry_server::accounts::{Accounts, CASUAL_POOL, RATED_POOL, SeatAccount};
-use sorry_server::queue::{CreateRoom, QueuedStart};
 use sorry_server::lobby::Lobby;
+use sorry_server::queue::{CreateRoom, QueuedStart};
 use sorry_server::room::{RoomPhase, SharedRoom};
 use sorry_server::store::{LedgerMode, Store};
 use sorry_server::{AppStateInner, build_app, resume};
@@ -318,7 +318,10 @@ async fn rated_disconnect_forfeits_only_while_penalties_allowed() {
         let mut g = room.lock().await;
         assert_eq!(g.forfeit_if_due(), Ok(Some(0)));
         assert!(g.is_current_player_bot(), "a bot plays out the seat");
-        assert!(g.players[0].account.is_some(), "Alice stays the rated participant");
+        assert!(
+            g.players[0].account.is_some(),
+            "Alice stays the rated participant"
+        );
     }
     env.deliver().await;
     let m = env.fake.match_state(local_ref).unwrap();
@@ -366,7 +369,10 @@ async fn rated_reap_waits_for_penalties_and_restarts_grace() {
 
     env.accounts.override_penalties_allowed(Some(true));
     lobby.cleanup_stale_rooms(LONG, GRACE);
-    assert!(lobby.get_room(&code).is_some(), "grace restarts on recovery");
+    assert!(
+        lobby.get_room(&code).is_some(),
+        "grace restarts on recovery"
+    );
     tokio::time::sleep(GRACE / 2).await;
     lobby.cleanup_stale_rooms(LONG, GRACE);
     assert!(lobby.get_room(&code).is_some());
@@ -921,4 +927,404 @@ async fn queue_room_refuses_bad_requests() {
     assert!(acks.iter().all(|(_, b)| b["state"] == "failed"), "{acks:?}");
     assert_eq!(acks[5].1["reason"], "bot_present", "{acks:?}");
     assert!(state.lobby.rooms.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Game history (`PUT /internal/v1/history/{local_ref}`)
+// ---------------------------------------------------------------------------
+
+use game_accounts::protocol::{HistoryEnd, HistorySeatKind, SeatEnd, SeatResult};
+
+async fn play_out(room: &SharedRoom) {
+    let mut n = 0;
+    while step(room).await {
+        n += 1;
+        assert!(n < 20_000, "game did not finish");
+    }
+}
+
+async fn local_ref_of(room: &SharedRoom) -> Uuid {
+    room.lock()
+        .await
+        .local_ref
+        .clone()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// Standard rules, three seats: Alice (full), an anonymous joiner and a bot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn standard_host_room_reports_history_with_anonymous_and_bot() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let claims = env.claims("Alice");
+    let alice = env
+        .accounts
+        .verify(&env.fake.issuer.issue(&claims))
+        .unwrap();
+    let (code, _, _) = lobby
+        .create_room("Alice".into(), 3, Some("Standard".into()), Some(&alice))
+        .unwrap();
+    lobby.join_room(&code, "Anon".into(), None).await.unwrap();
+    let room = lobby.get_room(&code).unwrap();
+    {
+        let mut g = room.lock().await;
+        g.configure_slot(2, "Bot:Greedy").unwrap();
+        g.start_game().unwrap();
+        assert_eq!(g.ledger, None, "standard rules are not rated or ledgered");
+    }
+    let local_ref = local_ref_of(&room).await;
+    play_out(&room).await;
+    env.deliver().await;
+
+    let h = env.fake.history(local_ref).expect("history delivered");
+    assert_eq!(h.end, HistoryEnd::Completed);
+    assert!(!h.rated);
+    assert_eq!(h.variant, "Standard");
+    assert_eq!(h.rules_version, sorry_core::RULES_REV.to_string());
+    assert_eq!(h.facets["rules"], json!("standard"));
+    assert_eq!(h.facets["num_players"], json!(3));
+    assert!(h.replay.available);
+    assert_eq!(h.seats.len(), 3);
+    assert_eq!(h.seats[0].kind, HistorySeatKind::Full);
+    assert_eq!(h.seats[0].account_id, Some(claims.sub));
+    assert_eq!(h.seats[1].kind, HistorySeatKind::Anonymous);
+    assert_eq!(h.seats[1].account_id, None);
+    assert_eq!(h.seats[2].kind, HistorySeatKind::Bot);
+    assert_eq!(h.seats[2].bot.as_ref().unwrap().strategy, "Greedy");
+    assert!(h.seats[2].account_id.is_some(), "bot account bound");
+    let winners: Vec<_> = h.seats.iter().filter(|s| s.place == Some(1)).collect();
+    assert_eq!(winners.len(), 1);
+    assert_eq!(winners[0].result, SeatResult::Win);
+    assert_eq!(winners[0].score, Some(4.0));
+    for s in &h.seats {
+        assert_eq!(s.end, SeatEnd::Completed);
+        assert!(s.side.is_some());
+        assert_eq!(s.scores["pawns_home"], s.score.unwrap());
+        if s.place != Some(1) {
+            assert_eq!(s.result, SeatResult::Loss);
+            assert!(s.score.unwrap() < 4.0);
+        }
+    }
+    assert_eq!(env.fake.history_count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn play_out_reports_full_finish_order() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let alice = env
+        .accounts
+        .verify(&env.fake.issuer.issue(&env.claims("Alice")))
+        .unwrap();
+    let (code, _, _) = lobby
+        .create_room("Alice".into(), 4, Some("PlayOut".into()), Some(&alice))
+        .unwrap();
+    let room = lobby.get_room(&code).unwrap();
+    {
+        let mut g = room.lock().await;
+        g.configure_slot(1, "Bot:Greedy").unwrap();
+        g.configure_slot(2, "Bot:Sidekick").unwrap();
+        g.configure_slot(3, "Bot:Random").unwrap();
+        g.start_game().unwrap();
+    }
+    let local_ref = local_ref_of(&room).await;
+    play_out(&room).await;
+    env.deliver().await;
+    let h = env.fake.history(local_ref).unwrap();
+    let mut places: Vec<u16> = h.seats.iter().map(|s| s.place.unwrap()).collect();
+    places.sort();
+    assert_eq!(places, vec![1, 2, 3, 4]);
+    assert_eq!(h.pool, CASUAL_POOL);
+    assert_eq!(h.metadata["finish_order"].as_array().unwrap().len(), 4);
+    assert_eq!(h.facets["rules"], json!("play_out"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rated_forfeit_is_reported_as_forfeit() {
+    const GRACE: Duration = Duration::from_millis(200);
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let (room, local_ref) = start_rated(&env, &lobby).await;
+    to_alices_turn(&room).await;
+    env.accounts.override_penalties_allowed(Some(true));
+    {
+        let mut g = room.lock().await;
+        g.forfeit_grace = GRACE;
+        g.players[0].connected = false;
+        g.players[0].disconnected_at = Some(std::time::Instant::now());
+        assert_eq!(g.forfeit_if_due(), Ok(None));
+    }
+    tokio::time::sleep(GRACE + Duration::from_millis(100)).await;
+    assert_eq!(room.lock().await.forfeit_if_due(), Ok(Some(0)));
+    play_out(&room).await;
+    env.deliver().await;
+    let h = env.fake.history(local_ref).unwrap();
+    assert!(h.rated);
+    assert_eq!(h.pool, RATED_POOL);
+    assert_eq!(h.seats[0].kind, HistorySeatKind::Full, "still Alice's seat");
+    assert_eq!(h.seats[0].end, SeatEnd::Forfeit);
+    assert_eq!(h.seats[0].place, Some(4));
+    assert_eq!(h.seats[0].result, SeatResult::Loss);
+    assert!(
+        h.seats[1..]
+            .iter()
+            .all(|s| s.end == SeatEnd::OpponentForfeit)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn truncated_game_is_abandoned() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let alice = env
+        .accounts
+        .verify(&env.fake.issuer.issue(&env.claims("Alice")))
+        .unwrap();
+    let (code, _, _) = lobby
+        .create_room("Alice".into(), 2, Some("Standard".into()), Some(&alice))
+        .unwrap();
+    let room = lobby.get_room(&code).unwrap();
+    {
+        let mut g = room.lock().await;
+        g.configure_slot(1, "Bot:Greedy").unwrap();
+        g.start_game().unwrap();
+        g.game.as_mut().unwrap().set_max_turns(6);
+    }
+    let local_ref = local_ref_of(&room).await;
+    play_out(&room).await;
+    env.deliver().await;
+    let h = env.fake.history(local_ref).unwrap();
+    assert_eq!(h.end, HistoryEnd::Abandoned);
+    assert_eq!(h.metadata["truncated"], json!(true));
+    assert!(
+        h.seats.iter().all(|s| s.result == SeatResult::None
+            && s.place.is_none()
+            && s.end == SeatEnd::Abandoned)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reaped_game_is_abandoned_with_replay() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let alice = env
+        .accounts
+        .verify(&env.fake.issuer.issue(&env.claims("Alice")))
+        .unwrap();
+    let (code, _, _) = lobby
+        .create_room("Alice".into(), 2, Some("Standard".into()), Some(&alice))
+        .unwrap();
+    let room = lobby.get_room(&code).unwrap();
+    {
+        let mut g = room.lock().await;
+        g.configure_slot(1, "Bot:Greedy").unwrap();
+        g.start_game().unwrap();
+    }
+    let local_ref = local_ref_of(&room).await;
+    for _ in 0..10 {
+        assert!(step(&room).await);
+    }
+    for p in &mut room.lock().await.players {
+        p.connected = false;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    lobby.cleanup_stale_rooms(Duration::from_secs(600), Duration::from_millis(10));
+    assert!(lobby.get_room(&code).is_none());
+    assert!(
+        lobby
+            .store
+            .replay_bundle(&local_ref.to_string())
+            .unwrap()
+            .is_some()
+    );
+    env.deliver().await;
+    let h = env.fake.history(local_ref).unwrap();
+    assert_eq!(h.end, HistoryEnd::Abandoned);
+    assert!(h.replay.available);
+    assert!(h.seats.iter().all(|s| s.result == SeatResult::None));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_and_anonymous_only_games_are_not_reported() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let mut claims = env.claims("Guest");
+    claims.kind = AccountKind::Guest;
+    let guest = env
+        .accounts
+        .verify(&env.fake.issuer.issue(&claims))
+        .unwrap();
+    let mut refs = vec![];
+    for player in [Some(&guest), None] {
+        let (code, _, _) = lobby
+            .create_room("p".into(), 2, Some("Standard".into()), player)
+            .unwrap();
+        let room = lobby.get_room(&code).unwrap();
+        {
+            let mut g = room.lock().await;
+            g.configure_slot(1, "Bot:Greedy").unwrap();
+            g.start_game().unwrap();
+        }
+        refs.push(local_ref_of(&room).await);
+        play_out(&room).await;
+    }
+    // Bots only (no human action) is not reported either.
+    let alice = env
+        .accounts
+        .verify(&env.fake.issuer.issue(&env.claims("Alice")))
+        .unwrap();
+    let (code, _, _) = lobby
+        .create_room("Alice".into(), 2, Some("Standard".into()), Some(&alice))
+        .unwrap();
+    let room = lobby.get_room(&code).unwrap();
+    room.lock().await.start_game().unwrap_or(());
+    env.deliver().await;
+    for r in refs {
+        assert!(env.fake.history(r).is_none());
+    }
+    assert_eq!(env.fake.history_count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rolled_back_action_stages_no_history() {
+    use game_accounts::protocol::ReplayRef;
+    use sorry_server::history::{HistoryInput, build_report};
+    use sorry_server::store::{ActionRecord, GameConfig, LedgerStage, SeatRecord};
+    let env = Env::new().await;
+    let store = Store::open_dir(env.dir.path()).unwrap();
+    let seats = vec![
+        SeatRecord {
+            name: "Alice".into(),
+            kind: "Human".into(),
+            bot_strategy: None,
+            session_token: None,
+            account_id: Some(Uuid::new_v4()),
+            guest: false,
+        },
+        SeatRecord {
+            name: "Bot".into(),
+            kind: "Bot".into(),
+            bot_strategy: Some("Greedy".into()),
+            session_token: None,
+            account_id: None,
+            guest: false,
+        },
+    ];
+    let config = GameConfig {
+        seed: 1,
+        rules: "Standard".into(),
+        num_players: 2,
+        creator: 0,
+        turn_timer_secs: None,
+        strategy_names: vec!["Human".into(), "Greedy".into()],
+        ledger: None,
+        started_at: Some(unix_now()),
+        forfeits: vec![],
+        finished_reported: vec![],
+        human_actions: 1,
+    };
+    let report = build_report(HistoryInput {
+        seats: &seats,
+        config: &config,
+        game: None,
+        moves: 1,
+        abandoned: true,
+        replay: ReplayRef::unavailable(),
+        ended_at: unix_now(),
+    })
+    .unwrap();
+    let rec = sorry_server::store::GameRoomRecord {
+        local_ref: "r1".into(),
+        room_code: "CODE".into(),
+        seats,
+        config: config.clone(),
+        rules_rev: sorry_core::RULES_REV,
+        engine_build: "test".into(),
+    };
+    store.create_game(&rec, &[]).unwrap();
+    let action = ActionRecord {
+        idx: 0,
+        actor_seat: 0,
+        action_json: "{}".into(),
+        state_hash: "h".into(),
+    };
+    store
+        .append_action("r1", &action, &config, None, &[])
+        .unwrap();
+    // Duplicate action index: the transaction fails, so nothing is staged.
+    let stage = LedgerStage::History(Box::new(report.clone()));
+    assert!(
+        store
+            .append_action("r1", &action, &config, None, std::slice::from_ref(&stage))
+            .is_err()
+    );
+    assert!(store.history_report("r1").unwrap().is_none());
+    // A valid commit stages it; an identical restage is a no-op.
+    let next = ActionRecord { idx: 1, ..action };
+    store
+        .append_action("r1", &next, &config, None, std::slice::from_ref(&stage))
+        .unwrap();
+    store
+        .set_status_with("r1", "finished", std::slice::from_ref(&stage))
+        .unwrap();
+    assert_eq!(store.history_report("r1").unwrap(), Some(report));
+}
+
+/// `/api/replays/{local_ref}` for an account game: participants only, and
+/// everyone else gets 404. Live games are 404.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replay_endpoint_requires_a_seated_account() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let alice_token = env.fake.issuer.issue(&env.claims("Alice"));
+    let alice = env.accounts.verify(&alice_token).unwrap();
+    let other_token = env.fake.issuer.issue(&env.claims("Mallory"));
+    let (code, _, _) = lobby
+        .create_room("Alice".into(), 2, Some("Standard".into()), Some(&alice))
+        .unwrap();
+    let (anon_code, _, _) = lobby
+        .create_room("Anon".into(), 2, Some("Standard".into()), None)
+        .unwrap();
+    let room = lobby.get_room(&code).unwrap();
+    let anon_room = lobby.get_room(&anon_code).unwrap();
+    for r in [&room, &anon_room] {
+        let mut g = r.lock().await;
+        g.configure_slot(1, "Bot:Greedy").unwrap();
+        g.start_game().unwrap();
+    }
+    let local_ref = local_ref_of(&room).await;
+    let anon_ref = local_ref_of(&anon_room).await;
+    let (_state, addr) = spawn_state(lobby).await;
+    let http = reqwest::Client::new();
+    let get = |r: Uuid, token: Option<&str>| {
+        let mut req = http.get(format!("http://{addr}/api/replays/{r}"));
+        if let Some(t) = token {
+            req = req.bearer_auth(t);
+        }
+        req.send()
+    };
+    assert_eq!(
+        get(local_ref, Some(&alice_token)).await.unwrap().status(),
+        404,
+        "live"
+    );
+    play_out(&room).await;
+    play_out(&anon_room).await;
+    assert_eq!(get(local_ref, None).await.unwrap().status(), 404);
+    assert_eq!(
+        get(local_ref, Some(&other_token)).await.unwrap().status(),
+        404
+    );
+    assert_eq!(get(local_ref, Some("garbage")).await.unwrap().status(), 404);
+    let ok = get(local_ref, Some(&alice_token)).await.unwrap();
+    assert_eq!(ok.status(), 200);
+    let body: Value = ok.json().await.unwrap();
+    assert_eq!(body["replay_format"], json!(sorry_core::REPLAY_FORMAT));
+    assert_eq!(
+        get(anon_ref, None).await.unwrap().status(),
+        200,
+        "anonymous stays open"
+    );
 }

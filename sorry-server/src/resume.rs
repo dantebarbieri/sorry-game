@@ -87,13 +87,96 @@ fn mark_unrecoverable(lobby: &Lobby, local_ref: &str, why: &str) {
     tracing::warn!(%local_ref, "Game not resumable: {why}");
     // Abandon any accounts ledger entry in the same transaction (a no-op
     // when the game never reported to accounts).
-    if let Err(e) = lobby.store.set_status_with(
-        local_ref,
-        store::STATUS_UNRECOVERABLE,
-        &abandon_stages(true),
-    ) {
+    let mut stages = abandon_stages(true);
+    let (bundle, history) = unrecoverable_history(lobby, local_ref);
+    stages.extend(history);
+    let finish = bundle.as_deref().map(|b| store::FinishRecord {
+        replay_format: sorry_core::REPLAY_FORMAT,
+        rules_rev: RULES_REV,
+        bundle_json: b,
+    });
+    if let Err(e) =
+        lobby
+            .store
+            .end_game_with(local_ref, store::STATUS_UNRECOVERABLE, finish, &stages)
+    {
         tracing::error!(%local_ref, "Could not mark unrecoverable: {e}");
     }
+}
+
+/// Best-effort replay bundle and history report for a game that can't be
+/// resumed. The bundle is rebuilt only if the log still replays cleanly.
+fn unrecoverable_history(
+    lobby: &Lobby,
+    local_ref: &str,
+) -> (Option<Vec<u8>>, Option<store::LedgerStage>) {
+    if lobby.accounts.is_none() {
+        return (None, None);
+    }
+    let Ok(Some((seats, config))) = lobby.store.game_seats(local_ref) else {
+        return (None, None);
+    };
+    let moves = lobby.store.actions(local_ref).map_or(0, |a| a.len() as u64);
+    let rec = GameRoomRecord {
+        local_ref: local_ref.to_string(),
+        room_code: String::new(),
+        seats: seats.clone(),
+        config: config.clone(),
+        rules_rev: RULES_REV,
+        engine_build: store::engine_build(),
+    };
+    let replayed = replay_log(&lobby.store, &rec).ok();
+    let bundle = replayed
+        .as_ref()
+        .filter(|(_, log)| !log.is_empty())
+        .and_then(|(_, log)| {
+            let meta = sorry_core::ReplayMeta {
+                variant: None,
+                engine_build: store::engine_build(),
+                config: serde_json::json!({
+                    "rules": config.rules,
+                    "num_players": config.num_players,
+                    "turn_timer_secs": config.turn_timer_secs,
+                }),
+                seats: seats
+                    .iter()
+                    .map(|s| {
+                        (
+                            s.name.clone(),
+                            s.account_id.map(|a| a.to_string()),
+                            s.bot_strategy.clone(),
+                        )
+                    })
+                    .collect(),
+            };
+            let bundle = sorry_core::build_replay_bundle(
+                make_rules(&config.rules).ok()?,
+                config.strategy_names.clone(),
+                config.seed,
+                log,
+                meta,
+            )
+            .ok()?;
+            serde_json::to_vec(&bundle).ok()
+        });
+    let now = game_accounts::client::unix_now();
+    let report = crate::history::build_report(crate::history::HistoryInput {
+        seats: &seats,
+        config: &config,
+        game: replayed.as_ref().map(|(g, _)| g),
+        moves,
+        abandoned: true,
+        replay: bundle
+            .as_deref()
+            .map_or_else(game_accounts::protocol::ReplayRef::unavailable, |b| {
+                crate::history::replay_ref(b, now)
+            }),
+        ended_at: now,
+    });
+    (
+        bundle,
+        report.map(|r| store::LedgerStage::History(Box::new(r))),
+    )
 }
 
 /// Replay an active game's stored log with this engine: `rules_rev` must
@@ -203,6 +286,7 @@ fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
     room.started_at = cfg.started_at;
     room.forfeits = cfg.forfeits.clone();
     room.finished_reported = cfg.finished_reported.clone();
+    room.human_actions = cfg.human_actions;
     room.creator = cfg.creator.min(cfg.num_players.saturating_sub(1));
     room.turn_timer_secs = cfg.turn_timer_secs;
     room.store = Some(lobby.store.clone());

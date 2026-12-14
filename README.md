@@ -14,7 +14,7 @@ A web-based [Sorry!](https://en.wikipedia.org/wiki/Sorry!_(game)) board game —
 - **3D board renderer** — procedural three.js scene with classic square topology, animated pawn motion including hop arcs, slides, bumps, and 7-splits. LIGHT / DARK skin palettes on the same geometry; future texture-driven themes (Classic / Modern / Neon) slot into the same `BoardSkin` interface.
 - **Interactive local play** (`/renderer-probe`) — click or keyboard-navigate your pawn and its highlighted legal destinations; the engine validates every action. Handles Sorry! bumps, 11-Swap, 7-Splits with a two-step on-board picker, and an 11 "may" Pass election. ARIA live region announces every turn.
 - **Per-seat viewer** with animated camera rotation to that seat's edge view (500 ms ease).
-- **Replay** (`/replay`) — runs a simulated game entirely client-side, steps forward / back / scrubs through every play with animation, auto-play, and a final placement readout. Pure TS reducer, no WASM calls mid-replay.
+- **Replay** (`/replay/{local_ref}`, legacy `/replay?ref=`) — a finished online game's stored replay bundle (participants only for account games; see `docs` in game-accounts `history.md`). The simulator's per-game replay runs a simulated game entirely client-side, steps forward / back / scrubs through every play with animation, auto-play, and a final placement readout. Pure TS reducer, no WASM calls mid-replay.
 - **Play Out variant** — an alternate ruleset that continues after the first finisher so the game resolves full placement order.
 
 ### Roadmap
@@ -67,7 +67,7 @@ Prerequisites: [Rust](https://rustup.rs/), [wasm-pack](https://rustwasm.github.i
    pnpm dev
    ```
 
-   Vite starts at [http://localhost:5173](http://localhost:5173). The live renderer probe is at [`/renderer-probe`](http://localhost:5173/renderer-probe) and replay is at [`/replay`](http://localhost:5173/replay).
+   Vite starts at [http://localhost:5173](http://localhost:5173). The live renderer probe is at [`/renderer-probe`](http://localhost:5173/renderer-probe). Online replays open at `/replay/<local_ref>`.
 
 To rebuild WASM after Rust changes, re-run `wasm-pack build` from `sorry-wasm/`.
 

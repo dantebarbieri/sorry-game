@@ -8,8 +8,8 @@ use sorry_core::{ActionNeeded, InteractiveGame, PlayerAction, PlayerId, PlayerVi
 use uuid::Uuid;
 
 use crate::accounts::{self, Accounts, SeatAccount};
-use crate::queue::QueuedStart;
 use crate::messages::{LobbyPlayer, LobbySpectator, PlayerSlotType, RoomLobbyState, ServerMessage};
+use crate::queue::QueuedStart;
 use crate::session::SessionToken;
 use crate::store::{
     self, ActionRecord, FinishRecord, GameConfig, GameRoomRecord, LedgerMode, LedgerStage,
@@ -115,6 +115,8 @@ pub struct Room {
     /// How the current game reports to the accounts ledger.
     pub ledger: Option<LedgerMode>,
     pub started_at: Option<i64>,
+    /// Actions in the current game made by a human (history gate).
+    pub human_actions: u64,
     /// `(seat, unix_at)` of seats that forfeited this game.
     pub forfeits: Vec<(usize, i64)>,
     /// Seats whose `Finished` outcome is already staged.
@@ -182,6 +184,7 @@ impl Room {
             accounts: None,
             ledger: None,
             started_at: None,
+            human_actions: 0,
             forfeits: Vec::new(),
             finished_reported: Vec::new(),
             turn_rev: 0,
@@ -491,9 +494,8 @@ impl Room {
             Some(q) => Some(q.mode),
             None => ledger.as_ref().map(|(m, _)| *m),
         };
-        self.started_at = self
-            .ledger
-            .map(|_| game_accounts::client::unix_now());
+        self.started_at = Some(game_accounts::client::unix_now());
+        self.human_actions = 0;
         self.forfeits.clear();
         self.finished_reported.clear();
         if let Some(store) = &self.store {
@@ -601,13 +603,19 @@ impl Room {
             started_at: self.started_at,
             forfeits: self.forfeits.clone(),
             finished_reported: self.finished_reported.clone(),
+            human_actions: self.human_actions,
         }
     }
 
     /// Apply `action` and durably record it before anyone is told about it.
     /// If the ledger write fails the game is rolled back to its prior state
     /// and the action is rejected.
-    fn commit_action(&mut self, actor: usize, action: PlayerAction) -> Result<(), String> {
+    fn commit_action(
+        &mut self,
+        actor: usize,
+        action: PlayerAction,
+        human: bool,
+    ) -> Result<(), String> {
         if self.is_paused() {
             return Err(PAUSED.to_string());
         }
@@ -615,6 +623,9 @@ impl Room {
         game.apply_action(action.clone())
             .map_err(|e| e.to_string())?;
         self.action_log.push(action.clone());
+        if human {
+            self.human_actions += 1;
+        }
 
         let (Some(store), Some(local_ref)) = (self.store.clone(), self.local_ref.clone()) else {
             return Ok(());
@@ -630,6 +641,9 @@ impl Room {
                     tracing::error!(room = %self.code, %local_ref, "ledger write failed: {e}");
                 }
                 self.action_log.pop();
+                if human {
+                    self.human_actions -= 1;
+                }
                 let rules = make_rules(&self.rules_name)?;
                 self.game = Some(
                     InteractiveGame::replay(
@@ -739,7 +753,7 @@ impl Room {
             action_json: serde_json::to_string(action).map_err(|e| e.to_string())?,
             state_hash: game.state_hash(),
         };
-        let (stages, reported) = self.ledger_stages(game);
+        let (mut stages, reported) = self.ledger_stages(game);
         let mut config = self.game_config(self.seed, &self.game_strategy_names);
         config.finished_reported = reported.clone();
         let bundle_json = if matches!(game.action_needed(), ActionNeeded::GameOver { .. }) {
@@ -747,6 +761,11 @@ impl Room {
         } else {
             None
         };
+        if let Some(bundle) = &bundle_json
+            && let Some(stage) = self.history_stage(&config, false, Some(bundle))
+        {
+            stages.push(stage);
+        }
         let finish = bundle_json.as_deref().map(|b| FinishRecord {
             replay_format: sorry_core::REPLAY_FORMAT,
             rules_rev: sorry_core::RULES_REV,
@@ -762,6 +781,61 @@ impl Room {
                 }
             })?;
         Ok(reported)
+    }
+
+    /// History report for the current game as a ledger stage, or `None`
+    /// when it is not reported (no accounts, no human action, no full
+    /// account seated). `bundle` is the stored replay, if any.
+    fn history_stage(
+        &self,
+        config: &GameConfig,
+        abandoned: bool,
+        bundle: Option<&[u8]>,
+    ) -> Option<LedgerStage> {
+        self.accounts.as_ref()?;
+        let now = game_accounts::client::unix_now();
+        let seats = self.seat_records();
+        crate::history::build_report(crate::history::HistoryInput {
+            seats: &seats,
+            config,
+            game: self.game.as_ref(),
+            moves: self.action_log.len() as u64,
+            abandoned,
+            replay: bundle.map_or_else(game_accounts::protocol::ReplayRef::unavailable, |b| {
+                crate::history::replay_ref(b, now)
+            }),
+            ended_at: now,
+        })
+        .map(|r| LedgerStage::History(Box::new(r)))
+    }
+
+    /// Record an in-progress game as ended without a result (`status`,
+    /// e.g. reaped): writes a replay bundle when actions were taken, stages
+    /// the ledger abandon and the history report, in one transaction.
+    pub fn abandon_game(&self, status: &str) -> Result<(), String> {
+        let (Some(store), Some(local_ref)) = (&self.store, &self.local_ref) else {
+            return Ok(());
+        };
+        let bundle = if self.action_log.is_empty() {
+            None
+        } else {
+            self.build_bundle_json()
+                .inspect_err(|e| tracing::warn!(%local_ref, "could not build replay: {e}"))
+                .ok()
+        };
+        let mut stages = crate::lobby::abandon_stages(self.ledger.is_some());
+        let config = self.game_config(self.seed, &self.game_strategy_names);
+        if let Some(stage) = self.history_stage(&config, true, bundle.as_deref()) {
+            stages.push(stage);
+        }
+        let finish = bundle.as_deref().map(|b| FinishRecord {
+            replay_format: sorry_core::REPLAY_FORMAT,
+            rules_rev: sorry_core::RULES_REV,
+            bundle_json: b,
+        });
+        store
+            .end_game_with(local_ref, status, finish, &stages)
+            .map_err(|e| e.to_string())
     }
 
     fn build_bundle_json(&self) -> Result<Vec<u8>, String> {
@@ -838,7 +912,9 @@ impl Room {
     /// Whether the accounts ledger may record a penalty now (§8.5). Rooms
     /// without accounts never penalize.
     pub fn penalties_allowed(&self) -> bool {
-        self.accounts.as_ref().is_some_and(|a| a.penalties_allowed())
+        self.accounts
+            .as_ref()
+            .is_some_and(|a| a.penalties_allowed())
     }
 
     /// Sample accounts health; on the transition back to allowed, record
@@ -997,7 +1073,7 @@ impl Room {
         ) {
             return Err("A bot has taken over this seat".to_string());
         }
-        self.commit_action(player_index, action)?;
+        self.commit_action(player_index, action, true)?;
         self.touch();
         self.check_game_over();
         self.reset_turn_start();
@@ -1022,7 +1098,7 @@ impl Room {
                 .map_err(|e| e.to_string())?;
             (current, action)
         };
-        self.commit_action(current, action.clone())?;
+        self.commit_action(current, action.clone(), false)?;
         self.touch();
         self.check_game_over();
         self.reset_turn_start();
@@ -1064,7 +1140,9 @@ impl Room {
         let (Some(accounts), Some(_), Some(local_ref), Some(seat)) = (
             self.accounts.clone(),
             self.ledger,
-            self.local_ref.as_deref().and_then(|r| r.parse::<Uuid>().ok()),
+            self.local_ref
+                .as_deref()
+                .and_then(|r| r.parse::<Uuid>().ok()),
             self.current_player_index(),
         ) else {
             return;
@@ -1174,7 +1252,7 @@ impl Room {
             let action = game.get_bot_action(&strategy).map_err(|e| e.to_string())?;
             (current, action)
         };
-        self.commit_action(current, action.clone())?;
+        self.commit_action(current, action.clone(), false)?;
 
         self.touch();
         self.check_game_over();
