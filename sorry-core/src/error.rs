@@ -4,9 +4,18 @@ use crate::board::{PawnId, PlayerId, SpaceId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SorryError {
-    NotEnoughPlayers { min: usize, got: usize },
-    TooManyPlayers { max: usize, got: usize },
-    StrategyCountMismatch { expected: usize, got: usize },
+    NotEnoughPlayers {
+        min: usize,
+        got: usize,
+    },
+    TooManyPlayers {
+        max: usize,
+        got: usize,
+    },
+    StrategyCountMismatch {
+        expected: usize,
+        got: usize,
+    },
     EmptyDeck,
     InvalidMove(String),
     InvalidPawn(PlayerId, PawnId),
@@ -18,14 +27,20 @@ pub enum SorryError {
 
     // ─── Interactive-play variants ──────────────────────────────────────
     /// Caller attempted to act on behalf of a player whose turn it isn't.
-    NotYourTurn { expected: PlayerId, got: PlayerId },
+    NotYourTurn {
+        expected: PlayerId,
+        got: PlayerId,
+    },
     /// The `PlayerAction` variant doesn't match the pending `ActionNeeded`.
     UnexpectedAction {
         expected: &'static str,
         got: &'static str,
     },
     /// `ChooseCard` hand_index is out of range for the current hand.
-    InvalidHandIndex { got: usize, hand_size: usize },
+    InvalidHandIndex {
+        got: usize,
+        hand_size: usize,
+    },
     /// `ChooseCard` hand_index not in `legal_card_indices`.
     IllegalCardChoice,
 }

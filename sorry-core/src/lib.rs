@@ -35,15 +35,15 @@ pub use error::{Result, SorryError};
 pub use game::Game;
 pub use geometry::{BoardGeometry, PlayerLayout, SlideLayout, SpaceLayout};
 pub use history::{Action, GameHistory, RULES_REV, RngMode, TurnRecord};
-pub use rng::{strategy_rng, strategy_seed};
-pub use replay_bundle::{
-    REPLAY_FORMAT, ReplayBundle, ReplayHeader, ReplayMeta, ReplayOutcome, ReplaySeat, ReplayStep,
-    build_replay_bundle,
-};
 pub use interactive::{
     ActionNeeded, InteractiveGame, InteractiveGameState, PlayerAction, PlayerView,
 };
 pub use moves::{BumpEvent, Move, SlideEvent, SplitLeg, apply_move, legal_moves};
+pub use replay_bundle::{
+    REPLAY_FORMAT, ReplayBundle, ReplayHeader, ReplayMeta, ReplayOutcome, ReplaySeat, ReplayStep,
+    build_replay_bundle,
+};
+pub use rng::{strategy_rng, strategy_seed};
 pub use rules::{Rules, SlidePath, StandardRules};
 pub use simulator::{AggregateStats, GameStats, Simulator, SimulatorConfig};
 pub use strategies::{

@@ -96,10 +96,9 @@ pub fn own_destinations(mv: &Move, me: PlayerId) -> Vec<(PlayerId, PawnId, Space
         Move::Advance { pawn, to, .. }
         | Move::Retreat { pawn, to, .. }
         | Move::StartPawn { pawn, to } => vec![(me, *pawn, *to)],
-        Move::SplitSeven { first, second } => vec![
-            (me, first.pawn, first.to),
-            (me, second.pawn, second.to),
-        ],
+        Move::SplitSeven { first, second } => {
+            vec![(me, first.pawn, first.to), (me, second.pawn, second.to)]
+        }
         Move::SwapEleven {
             my_pawn,
             their_player,
@@ -108,7 +107,10 @@ pub fn own_destinations(mv: &Move, me: PlayerId) -> Vec<(PlayerId, PawnId, Space
             // The swap's own-pawn destination is the opponent's current
             // position. The opponent goes to the own pawn's current pos —
             // that's in `opponent_destinations`.
-            vec![(me, *my_pawn, SpaceId(u32::MAX)), (*their_player, *their_pawn, SpaceId(u32::MAX))]
+            vec![
+                (me, *my_pawn, SpaceId(u32::MAX)),
+                (*their_player, *their_pawn, SpaceId(u32::MAX)),
+            ]
         }
         Move::Sorry { my_pawn, to, .. } => vec![(me, *my_pawn, *to)],
         Move::Pass => Vec::new(),
@@ -123,11 +125,7 @@ pub fn own_destinations(mv: &Move, me: PlayerId) -> Vec<(PlayerId, PawnId, Space
 /// the scorer works off the raw step-count destination, which is what
 /// strategies choose against anyway. Real slides will be resolved by the
 /// engine after `choose_move` returns.
-pub fn simulate_positions(
-    view: &StrategyView,
-    me: PlayerId,
-    mv: &Move,
-) -> Vec<Vec<SpaceId>> {
+pub fn simulate_positions(view: &StrategyView, me: PlayerId, mv: &Move) -> Vec<Vec<SpaceId>> {
     let mut pos = view.pawn_positions.clone();
     match mv {
         Move::Advance { pawn, to, .. }
@@ -237,8 +235,7 @@ pub fn landing_squares(mv: &Move, view: &StrategyView, me: PlayerId) -> Vec<Spac
             // Both endpoints — destination of our pawn (their old pos) and
             // destination of their pawn (our old pos).
             let my_pos = view.pawn_positions[me.0 as usize][my_pawn.0 as usize];
-            let their_pos =
-                view.pawn_positions[their_player.0 as usize][their_pawn.0 as usize];
+            let their_pos = view.pawn_positions[their_player.0 as usize][their_pawn.0 as usize];
             vec![their_pos, my_pos]
         }
         Move::Pass => Vec::new(),
@@ -286,10 +283,7 @@ pub fn greedy_pick(
         })
         .collect();
     let best_dist = scored.iter().map(|(d, _, _)| *d).min().unwrap_or(u32::MAX);
-    let tier1: Vec<_> = scored
-        .iter()
-        .filter(|(d, _, _)| *d == best_dist)
-        .collect();
+    let tier1: Vec<_> = scored.iter().filter(|(d, _, _)| *d == best_dist).collect();
     let any_safety = tier1.iter().any(|(_, s, _)| *s);
     let tier2: Vec<&Move> = tier1
         .iter()

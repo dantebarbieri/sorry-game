@@ -40,7 +40,9 @@ impl Strategy for LoserStrategy {
     fn describe(&self) -> StrategyDescription {
         StrategyDescription {
             name: self.name().to_string(),
-            summary: "Deliberately plays to lose — avoids bumps and maximizes own distance-to-home.".to_string(),
+            summary:
+                "Deliberately plays to lose — avoids bumps and maximizes own distance-to-home."
+                    .to_string(),
             complexity: Complexity::Medium,
         }
     }
@@ -62,8 +64,7 @@ impl Strategy for LoserStrategy {
         let me = view.my_player;
 
         // Tier 1: bump-avoidance is primary.
-        let non_bumping: Vec<&Move> =
-            legal.iter().filter(|m| !is_bumping(m, view, me)).collect();
+        let non_bumping: Vec<&Move> = legal.iter().filter(|m| !is_bumping(m, view, me)).collect();
         let candidates: Vec<&Move> = if !non_bumping.is_empty() {
             non_bumping
         } else {

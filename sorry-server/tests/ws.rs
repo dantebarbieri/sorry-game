@@ -112,16 +112,14 @@ async fn two_player_game_end_to_end() {
 
     // Disable the turn timer so bot-turn / timeout tasks don't fire during
     // the test window and create flaky timing.
-    ws_a
-        .send(Message::Text(
-            json!({ "type": "SetTurnTimer", "secs": null }).to_string(),
-        ))
-        .await
-        .unwrap();
+    ws_a.send(Message::Text(
+        json!({ "type": "SetTurnTimer", "secs": null }).to_string(),
+    ))
+    .await
+    .unwrap();
 
     // 4. Creator starts the game.
-    ws_a
-        .send(Message::Text(json!({ "type": "StartGame" }).to_string()))
+    ws_a.send(Message::Text(json!({ "type": "StartGame" }).to_string()))
         .await
         .unwrap();
 
@@ -150,7 +148,9 @@ async fn two_player_game_end_to_end() {
     let current_state = if current_idx == 0 { &gs_a } else { &gs_b };
     let action_needed = &current_state["state"]["action_needed"];
     assert_eq!(action_needed["type"], "ChooseMove");
-    let legal = action_needed["legal_moves"].as_array().expect("legal_moves");
+    let legal = action_needed["legal_moves"]
+        .as_array()
+        .expect("legal_moves");
     assert!(!legal.is_empty(), "no legal moves on opening turn");
     let mv = legal[0].clone();
 
@@ -182,8 +182,20 @@ async fn meta_endpoint_lists_rules_and_strategies() {
         .await
         .unwrap();
 
-    assert!(meta["available_rules"].as_array().unwrap().iter().any(|v| v == "Standard"));
-    assert!(meta["available_strategies"].as_array().unwrap().iter().any(|v| v == "Random"));
+    assert!(
+        meta["available_rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "Standard")
+    );
+    assert!(
+        meta["available_strategies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "Random")
+    );
 }
 
 #[tokio::test]

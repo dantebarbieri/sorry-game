@@ -260,7 +260,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let win_rate = |i: usize| wins[i] as f64 / seats[i] as f64;
-    let included: Vec<usize> = all.iter().copied().filter(|&i| win_rate(i) >= 0.01).collect();
+    let included: Vec<usize> = all
+        .iter()
+        .copied()
+        .filter(|&i| win_rate(i) >= 0.01)
+        .collect();
     let excluded: Vec<String> = all
         .iter()
         .filter(|&&i| win_rate(i) < 0.01)
@@ -327,7 +331,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enumerate()
         .map(|(p, param)| SeedSpread {
             parameter_id: param.id.clone(),
-            estimates: per_seed_fits.iter().map(|f| f.estimates[p].latent).collect(),
+            estimates: per_seed_fits
+                .iter()
+                .map(|f| f.estimates[p].latent)
+                .collect(),
         })
         .collect();
 
@@ -444,7 +451,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
                 let p = predicted_score(&spec, &fitted, &duel(a, b, 1.0))?;
-                let (w, l) = if uniform(&mut rng) < p { (a, b) } else { (b, a) };
+                let (w, l) = if uniform(&mut rng) < p {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
                 synthetic.push(duel(w, l, 1.0));
                 synthetic.push(duel(l, w, 0.0));
             }

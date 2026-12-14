@@ -90,7 +90,12 @@ fn bridge_reports_errors_as_json() {
     );
 
     let missing = parse(&get_game_state(99_999, -1));
-    assert!(missing["error"].as_str().unwrap().contains("game not found"));
+    assert!(
+        missing["error"]
+            .as_str()
+            .unwrap()
+            .contains("game not found")
+    );
 
     let unknown_strategy = parse(&apply_bot_action(99_999, "NotAStrategy"));
     assert!(

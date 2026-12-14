@@ -24,7 +24,9 @@ impl Strategy for TeleporterStrategy {
     fn describe(&self) -> StrategyDescription {
         StrategyDescription {
             name: self.name().to_string(),
-            summary: "Always swaps on 11; picks the swap that best advances own pawn; Greedy otherwise.".to_string(),
+            summary:
+                "Always swaps on 11; picks the swap that best advances own pawn; Greedy otherwise."
+                    .to_string(),
             complexity: Complexity::Low,
         }
     }
@@ -60,15 +62,20 @@ impl Strategy for TeleporterStrategy {
                     } => (*their_player, *their_pawn),
                     _ => unreachable!(),
                 };
-                let their_pos =
-                    view.pawn_positions[their_player.0 as usize][their_pawn.0 as usize];
+                let their_pos = view.pawn_positions[their_player.0 as usize][their_pawn.0 as usize];
                 (forward_steps(rules, start_exit, their_pos, me), *m)
             })
             .collect();
         let best = scored.iter().map(|(d, _)| *d).max().unwrap();
-        let candidates: Vec<&Move> =
-            scored.into_iter().filter_map(|(d, m)| (d == best).then_some(m)).collect();
-        candidates.choose(rng).cloned().cloned().unwrap_or(Move::Pass)
+        let candidates: Vec<&Move> = scored
+            .into_iter()
+            .filter_map(|(d, m)| (d == best).then_some(m))
+            .collect();
+        candidates
+            .choose(rng)
+            .cloned()
+            .cloned()
+            .unwrap_or(Move::Pass)
     }
 }
 

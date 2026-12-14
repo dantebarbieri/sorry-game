@@ -6,11 +6,11 @@
 //! `GameHistory` as the simulator `Game::play()` for the same seed and
 //! strategies. If the two state machines ever drift, that test trips.
 
+use sorry_core::strategies::RandomStrategy;
 use sorry_core::{
     Action, ActionNeeded, Card, Game, InteractiveGame, Move, PawnId, PlayerAction, PlayerId, Rules,
     SorryError, SpaceId, StandardRules, Strategy,
 };
-use sorry_core::strategies::RandomStrategy;
 
 fn random_strategies(n: usize) -> Vec<Box<dyn Strategy>> {
     (0..n)

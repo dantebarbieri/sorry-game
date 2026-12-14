@@ -45,7 +45,10 @@ fn make_rules_with_seats(name: &str, seats: Option<&Vec<u8>>) -> Result<Box<dyn 
         } else {
             StandardRules::new()
         })),
-        Some(s) => Ok(Box::new(StandardRules::with_seat_sides(s.clone(), play_out))),
+        Some(s) => Ok(Box::new(StandardRules::with_seat_sides(
+            s.clone(),
+            play_out,
+        ))),
     }
 }
 
@@ -182,8 +185,9 @@ where
     T: serde::Serialize,
 {
     match f() {
-        Ok(val) => serde_json::to_string(&val)
-            .unwrap_or_else(|e| serde_json::json!({ "error": format!("serialize: {e}") }).to_string()),
+        Ok(val) => serde_json::to_string(&val).unwrap_or_else(|e| {
+            serde_json::json!({ "error": format!("serialize: {e}") }).to_string()
+        }),
         Err(e) => serde_json::json!({ "error": e }).to_string(),
     }
 }
@@ -331,8 +335,10 @@ fn next_game_id() -> u32 {
     })
 }
 
-fn with_game<R>(game_id: u32, f: impl FnOnce(&mut InteractiveGame) -> Result<R, String>)
--> Result<R, String> {
+fn with_game<R>(
+    game_id: u32,
+    f: impl FnOnce(&mut InteractiveGame) -> Result<R, String>,
+) -> Result<R, String> {
     INTERACTIVE_GAMES.with(|games| {
         let mut games = games.borrow_mut();
         let game = games
@@ -347,8 +353,8 @@ fn with_game<R>(game_id: u32, f: impl FnOnce(&mut InteractiveGame) -> Result<R, 
 #[wasm_bindgen]
 pub fn create_interactive_game(config_json: &str) -> String {
     to_json_or_error(|| {
-        let cfg: CreateInteractiveConfig = serde_json::from_str(config_json)
-            .map_err(|e| format!("invalid config: {e}"))?;
+        let cfg: CreateInteractiveConfig =
+            serde_json::from_str(config_json).map_err(|e| format!("invalid config: {e}"))?;
         let rules_name = cfg.rules.as_deref().unwrap_or("Standard");
         if let Some(seats) = &cfg.seats
             && seats.len() != cfg.strategy_names.len()
@@ -415,8 +421,8 @@ pub fn get_game_history(game_id: u32) -> String {
 #[wasm_bindgen]
 pub fn apply_action(game_id: u32, action_json: &str) -> String {
     to_json_or_error(|| {
-        let action: PlayerAction = serde_json::from_str(action_json)
-            .map_err(|e| format!("invalid action: {e}"))?;
+        let action: PlayerAction =
+            serde_json::from_str(action_json).map_err(|e| format!("invalid action: {e}"))?;
         with_game(game_id, |game| {
             game.apply_action(action).map_err(|e| e.to_string())?;
             Ok(StateResponse {
@@ -431,9 +437,7 @@ pub fn apply_bot_action(game_id: u32, strategy_name: &str) -> String {
     to_json_or_error(|| {
         let strategy = make_strategy(strategy_name)?;
         with_game(game_id, |game| {
-            let action = game
-                .get_bot_action(&*strategy)
-                .map_err(|e| e.to_string())?;
+            let action = game.get_bot_action(&*strategy).map_err(|e| e.to_string())?;
             game.apply_action(action.clone())
                 .map_err(|e| e.to_string())?;
             Ok(BotActionResponse {

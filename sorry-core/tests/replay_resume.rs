@@ -8,8 +8,8 @@
 //! reshuffles and with bots that make random choices.
 
 use sorry_core::{
-    Action, GameHistory, GreedyStrategy, InteractiveGame, PlayerAction, RULES_REV,
-    RandomStrategy, RngMode, Rules, SidekickStrategy, StandardRules, Strategy,
+    Action, GameHistory, GreedyStrategy, InteractiveGame, PlayerAction, RULES_REV, RandomStrategy,
+    RngMode, Rules, SidekickStrategy, StandardRules, Strategy,
 };
 
 fn bots() -> Vec<Box<dyn Strategy>> {
@@ -86,8 +86,7 @@ fn legacy_history_json_deserializes_as_legacy() {
 #[test]
 fn get_bot_action_is_pure() {
     let bots = bots();
-    let game =
-        InteractiveGame::new_with_strategy_names(rules(false), names(&bots), 11).unwrap();
+    let game = InteractiveGame::new_with_strategy_names(rules(false), names(&bots), 11).unwrap();
     let before = game.state_hash();
     let a = game.get_bot_action(&RandomStrategy).unwrap();
     let b = game.get_bot_action(&RandomStrategy).unwrap();
@@ -124,7 +123,11 @@ fn crash_and_resume_across_reshuffle_reproduces_every_state_hash() {
         let mut resumed =
             InteractiveGame::replay(rules(true), names(&bots), seed, &prefix).unwrap();
         if crash_at > 0 {
-            assert_eq!(resumed.state_hash(), log[crash_at - 1].1, "resume hash at {crash_at}");
+            assert_eq!(
+                resumed.state_hash(),
+                log[crash_at - 1].1,
+                "resume hash at {crash_at}"
+            );
         }
         let mut idx = crash_at;
         while !resumed.is_over() {
@@ -132,7 +135,11 @@ fn crash_and_resume_across_reshuffle_reproduces_every_state_hash() {
             let action = resumed.get_bot_action(bots[seat].as_ref()).unwrap();
             assert_eq!(action, log[idx].0, "bot diverged at action {idx}");
             resumed.apply_action(action).unwrap();
-            assert_eq!(resumed.state_hash(), log[idx].1, "hash diverged at action {idx}");
+            assert_eq!(
+                resumed.state_hash(),
+                log[idx].1,
+                "hash diverged at action {idx}"
+            );
             idx += 1;
         }
         assert_eq!(idx, log.len());
@@ -162,13 +169,19 @@ fn replay_bundle_steps_match_live_views() {
         variant: Some("ffa4-playout".into()),
         engine_build: "test".into(),
         config: serde_json::json!({"rules": "PlayOut"}),
-        seats: (0..4).map(|i| (format!("P{i}"), None, Some("Random".into()))).collect(),
+        seats: (0..4)
+            .map(|i| (format!("P{i}"), None, Some("Random".into())))
+            .collect(),
     };
     let bundle = build_replay_bundle(rules(true), names(&bots()), 99, &actions, meta).unwrap();
     assert_eq!(bundle.replay_format, 1);
     assert_eq!(bundle.steps.len(), actions.len());
     assert_eq!(&bundle.history, live.history());
-    assert_eq!(bundle.header.outcome.placements.len(), 4, "Play Out ranks every seat");
+    assert_eq!(
+        bundle.header.outcome.placements.len(),
+        4,
+        "Play Out ranks every seat"
+    );
     assert_eq!(bundle.header.seats[0].symbol, "Red");
     let last = &bundle.steps.last().unwrap().view_after;
     assert_eq!(
