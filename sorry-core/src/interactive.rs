@@ -294,6 +294,28 @@ impl InteractiveGame {
         &self.action_needed
     }
 
+    /// Per player `(pawns_home, pawns_in_safety)` on the current board.
+    pub fn pawn_progress(&self) -> Vec<(usize, usize)> {
+        self.board
+            .all_positions()
+            .iter()
+            .map(|pawns| {
+                pawns.iter().fold((0, 0), |(home, safety), id| {
+                    match self.rules.classify(*id) {
+                        Some(crate::board::Space::Home(_)) => (home + 1, safety),
+                        Some(crate::board::Space::Safety(..)) => (home, safety + 1),
+                        _ => (home, safety),
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Board side (0=Red, 1=Blue, 2=Yellow, 3=Green) of each player.
+    pub fn seat_sides(&self) -> Vec<u8> {
+        self.rules.seat_sides(self.history.num_players)
+    }
+
     pub fn current_player(&self) -> PlayerId {
         self.current
     }
@@ -517,7 +539,10 @@ impl InteractiveGame {
             return self.draw_and_compute_decision();
         }
         // Finalize the turn.
-        let turn = self.current_turn.take().expect("turn in progress at finalize");
+        let turn = self
+            .current_turn
+            .take()
+            .expect("turn in progress at finalize");
         self.history.turns.push(turn);
 
         // Append the current player to the finish order if they just
@@ -545,12 +570,7 @@ impl InteractiveGame {
         let n = num_players as u8;
         let mut next = (self.current.0 + 1) % n;
         for _ in 0..n {
-            if !self
-                .history
-                .winners
-                .iter()
-                .any(|w| w.0 == next)
-            {
+            if !self.history.winners.iter().any(|w| w.0 == next) {
                 break;
             }
             next = (next + 1) % n;

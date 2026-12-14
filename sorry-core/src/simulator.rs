@@ -132,10 +132,7 @@ fn compute_aggregate(stats: &[GameStats], num_players: usize) -> AggregateStats 
     }
 
     let denom = num_games.max(1) as f64;
-    let win_rate_per_player = wins_per_player
-        .iter()
-        .map(|&w| w as f64 / denom)
-        .collect();
+    let win_rate_per_player = wins_per_player.iter().map(|&w| w as f64 / denom).collect();
     let avg_turns_per_game = total_turns as f64 / denom;
 
     AggregateStats {
@@ -191,15 +188,10 @@ mod tests {
             .run_stats_only()
             .expect("run_stats_only");
         assert_eq!(stats_full.wins_per_player, stats_only.wins_per_player);
-        assert_eq!(
-            stats_full.truncated_count,
-            stats_only.truncated_count,
-        );
+        assert_eq!(stats_full.truncated_count, stats_only.truncated_count,);
         assert_eq!(stats_full.min_turns, stats_only.min_turns);
         assert_eq!(stats_full.max_turns, stats_only.max_turns);
-        assert!(
-            (stats_full.avg_turns_per_game - stats_only.avg_turns_per_game).abs() < 1e-9
-        );
+        assert!((stats_full.avg_turns_per_game - stats_only.avg_turns_per_game).abs() < 1e-9);
     }
 
     #[test]

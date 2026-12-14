@@ -35,10 +35,7 @@ fn fresh_view(rules: &StandardRules, me: PlayerId, num_players: usize) -> Strate
     }
 }
 
-fn fresh_board_state(
-    rules: &StandardRules,
-    num_players: usize,
-) -> sorry_core::BoardState {
+fn fresh_board_state(rules: &StandardRules, num_players: usize) -> sorry_core::BoardState {
     let start_areas: Vec<SpaceId> = (0..num_players as u8)
         .map(|p| rules.start_area(PlayerId(p)))
         .collect();
@@ -124,7 +121,11 @@ fn survivor_bumps_leader_when_possible() {
     match choice {
         Move::Advance { pawn, to, .. } => {
             assert_eq!(pawn, PawnId(0));
-            assert_eq!(to, rules.track_space(15), "Survivor should bump leader at track 15");
+            assert_eq!(
+                to,
+                rules.track_space(15),
+                "Survivor should bump leader at track 15"
+            );
         }
         other => panic!("expected Advance bumping leader; got {other:?}"),
     }
@@ -180,7 +181,11 @@ fn sidekick_targets_last_bump_victim() {
     let choice = SidekickStrategy.choose_move(&view, &rules, Card::Three, &legal, &mut rng);
     match choice {
         Move::Advance { to, .. } => {
-            assert_eq!(to, rules.track_space(15), "Sidekick should target recent victim p1");
+            assert_eq!(
+                to,
+                rules.track_space(15),
+                "Sidekick should target recent victim p1"
+            );
         }
         other => panic!("expected bump of victim; got {other:?}"),
     }
@@ -245,7 +250,11 @@ fn loser_prefers_non_bumping_move_over_bumping_one() {
     let choice = LoserStrategy.choose_move(&view, &rules, Card::Three, &legal, &mut rng);
     match choice {
         Move::Advance { pawn, to, .. } => {
-            assert_eq!(pawn, PawnId(1), "Loser must not bump when pawn 1 has a safe alternative");
+            assert_eq!(
+                pawn,
+                PawnId(1),
+                "Loser must not bump when pawn 1 has a safe alternative"
+            );
             assert_eq!(to, rules.track_space(43));
         }
         other => panic!("expected non-bumping Advance of pawn 1; got {other:?}"),
@@ -335,7 +344,11 @@ fn loser_loses_most_games_against_random() {
             truncated += 1;
             continue;
         }
-        assert_eq!(history.winners.len(), 1, "Standard rules: exactly one winner");
+        assert_eq!(
+            history.winners.len(),
+            1,
+            "Standard rules: exactly one winner"
+        );
         let winner = history.winners[0];
         if winner.0 == random_seat {
             random_wins += 1;

@@ -455,10 +455,7 @@ async fn handle_player_message(
         if g.queue.is_some() {
             // After a matched game the room becomes an ordinary one.
             if g.phase == RoomPhase::GameOver
-                && matches!(
-                    msg,
-                    ClientMessage::PlayAgain | ClientMessage::ReturnToLobby
-                )
+                && matches!(msg, ClientMessage::PlayAgain | ClientMessage::ReturnToLobby)
             {
                 g.queue = None;
             } else {

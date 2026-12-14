@@ -18,7 +18,9 @@ impl Strategy for GreedyStrategy {
     fn describe(&self) -> StrategyDescription {
         StrategyDescription {
             name: self.name().to_string(),
-            summary: "Always minimizes total distance-to-home, preferring moves into the safety zone.".to_string(),
+            summary:
+                "Always minimizes total distance-to-home, preferring moves into the safety zone."
+                    .to_string(),
             complexity: Complexity::Low,
         }
     }

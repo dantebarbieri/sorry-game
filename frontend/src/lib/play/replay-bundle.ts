@@ -51,3 +51,15 @@ export function parseReplayBundle(raw: unknown): ReplayBundle {
 	if (!Array.isArray(b.steps)) throw new Error('Replay is missing steps');
 	return b as ReplayBundle;
 }
+
+/** Engine rules revision this build can replay (`sorry_core::RULES_REV`). */
+export const SUPPORTED_RULES_REV = 2;
+
+/** Whether this build can render `raw` (known game, format and rules). */
+export function isSupportedReplay(raw: unknown): boolean {
+	if (!raw || typeof raw !== 'object') return false;
+	const b = raw as Partial<ReplayBundle>;
+	return (
+		b.game === 'sorry' && b.replay_format === REPLAY_FORMAT && b.rules_rev === SUPPORTED_RULES_REV
+	);
+}

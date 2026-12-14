@@ -73,8 +73,10 @@ impl Strategy for NotSorryStrategy {
                 })
                 .collect();
             let best = scored.iter().map(|(d, _)| *d).max().unwrap_or(-1);
-            let candidates: Vec<&Move> =
-                scored.into_iter().filter_map(|(d, m)| (d == best).then_some(m)).collect();
+            let candidates: Vec<&Move> = scored
+                .into_iter()
+                .filter_map(|(d, m)| (d == best).then_some(m))
+                .collect();
             let idx = (rng.next_u32() as usize) % candidates.len();
             return candidates[idx].clone();
         }

@@ -383,10 +383,12 @@ fn advance_to_home_is_legal_even_when_home_already_holds_own_pawn() {
     // Pawn 0 sits one step away, in the last safety slot.
     board.set_position(p0, PawnId(0), rules.safety_space(p0, 4));
     let legal = legal_moves(&rules, &board, p0, Card::One);
-    let advance = legal.iter().find(|m| matches!(
-        m,
-        Move::Advance { pawn, to, .. } if *pawn == PawnId(0) && *to == home
-    ));
+    let advance = legal.iter().find(|m| {
+        matches!(
+            m,
+            Move::Advance { pawn, to, .. } if *pawn == PawnId(0) && *to == home
+        )
+    });
     assert!(
         advance.is_some(),
         "expected Advance pawn 0 → Home even with pawn 1 already at Home; got {legal:?}"
@@ -410,12 +412,14 @@ fn split_seven_allows_both_legs_to_home() {
     // contribute alternative splits.
 
     let legal = legal_moves(&rules, &board, p0, Card::Seven);
-    let both_home = legal.iter().find(|m| matches!(
-        m,
-        Move::SplitSeven { first, second }
-            if first.pawn == PawnId(0) && first.steps == 5 && first.to == home
-               && second.pawn == PawnId(1) && second.steps == 2 && second.to == home
-    ));
+    let both_home = legal.iter().find(|m| {
+        matches!(
+            m,
+            Move::SplitSeven { first, second }
+                if first.pawn == PawnId(0) && first.steps == 5 && first.to == home
+                   && second.pawn == PawnId(1) && second.steps == 2 && second.to == home
+        )
+    });
     assert!(
         both_home.is_some(),
         "expected Split 7 as pawn 0 (5 steps) + pawn 1 (2 steps) both → Home; got {legal:?}"
@@ -438,11 +442,13 @@ fn split_seven_leg_to_home_legal_when_other_pawn_already_home() {
     let legal = legal_moves(&rules, &board, p0, Card::Seven);
     // Some Split-7 exists whose first leg is pawn 0 going 1 step to Home
     // (paired with pawn 1's 6-step advance).
-    let has_home_split = legal.iter().any(|m| matches!(
-        m,
-        Move::SplitSeven { first, second }
-            if first.pawn == PawnId(0) && first.to == home && second.pawn == PawnId(1)
-    ));
+    let has_home_split = legal.iter().any(|m| {
+        matches!(
+            m,
+            Move::SplitSeven { first, second }
+                if first.pawn == PawnId(0) && first.to == home && second.pawn == PawnId(1)
+        )
+    });
     assert!(
         has_home_split,
         "expected a Split 7 sending pawn 0 home while pawn 1 advances; got {legal:?}"
@@ -495,7 +501,9 @@ fn eleven_does_not_offer_pass_when_advance_is_legal() {
     // No own pawn at track 16 this time — Advance-11 is legal.
     let legal = legal_moves(&rules, &board, p0, Card::Eleven);
     assert!(
-        legal.iter().any(|m| matches!(m, Move::Advance { card_value: 11, .. })),
+        legal
+            .iter()
+            .any(|m| matches!(m, Move::Advance { card_value: 11, .. })),
         "expected Advance-11 to be legal; got {legal:?}"
     );
     assert!(

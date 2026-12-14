@@ -147,8 +147,18 @@ export function meta(base?: string) {
 }
 
 /** Replay bundle for a finished online game (404 while it's still live). */
-export async function fetchReplayBundle(ref: string, base?: string): Promise<ReplayBundle> {
-	const raw = await rpc<unknown>('GET', `/api/replays/${encodeURIComponent(ref)}`, undefined, base);
+export async function fetchReplayBundle(
+	ref: string,
+	base?: string,
+	bearer?: string | null
+): Promise<ReplayBundle> {
+	const raw = await rpc<unknown>(
+		'GET',
+		`/api/replays/${encodeURIComponent(ref)}`,
+		undefined,
+		base,
+		bearer
+	);
 	return parseReplayBundle(raw);
 }
 

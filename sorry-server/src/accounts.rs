@@ -293,8 +293,14 @@ pub fn validate_rated_result(
             place: p.place as usize,
         })
         .collect();
-    r::validate_placements(r::Pool::SorryPlayOut, &frozen, &outcomes, &placements, false)
-        .map_err(|e| e.to_string())
+    r::validate_placements(
+        r::Pool::SorryPlayOut,
+        &frozen,
+        &outcomes,
+        &placements,
+        false,
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -350,7 +356,10 @@ mod tests {
             seat(true, false),
             seat(true, false),
         ];
-        assert_eq!(ledger_mode("PlayOut", &two_humans), Some(LedgerMode::Casual));
+        assert_eq!(
+            ledger_mode("PlayOut", &two_humans),
+            Some(LedgerMode::Casual)
+        );
         let unbound = [
             seat(false, false),
             None,

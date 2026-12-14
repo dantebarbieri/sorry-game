@@ -6,6 +6,7 @@
 pub mod accounts;
 pub mod admin;
 pub mod compat;
+pub mod history;
 pub mod lobby;
 pub mod messages;
 pub mod queue;
@@ -227,19 +228,53 @@ async fn ws_upgrade(
 }
 
 /// Replay bundle (§8.6) for a finished game. 404 while the game is still
-/// live or if the ref is unknown.
+/// live or if the ref is unknown. When any human seat had an account, the
+/// request must carry `Authorization: Bearer <game token>` for one of those
+/// accounts; anyone else gets the same 404, so the replay's existence is
+/// not revealed. All-anonymous games stay open (the ref is the capability).
 async fn replay_bundle(
     State(state): State<AppState>,
     Path(local_ref): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Response, (StatusCode, String)> {
+    let not_found = || (StatusCode::NOT_FOUND, "Replay not found".to_string());
     let store = state.lobby.store.clone();
-    let bundle = tokio::task::spawn_blocking(move || store.replay_bundle(&local_ref))
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .ok_or((StatusCode::NOT_FOUND, "Replay not found".to_string()))?;
+    let lookup_ref = local_ref.clone();
+    let (bundle, seats) = tokio::task::spawn_blocking(move || {
+        let Some(bundle) = store.replay_bundle(&lookup_ref)? else {
+            return Ok::<_, rusqlite::Error>((None, None));
+        };
+        Ok((Some(bundle), store.game_seats(&lookup_ref)?))
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| {
+        tracing::error!(%local_ref, "replay seat lookup failed: {e}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Replay lookup failed".to_string(),
+        )
+    })?;
+    let bundle = bundle.ok_or_else(not_found)?;
+    // Fail closed: without the seat record we can't tell who may view it.
+    let Some((seats, config)) = seats else {
+        tracing::warn!(%local_ref, "replay bundle without a game record; refusing");
+        return Err(not_found());
+    };
+    let viewers = history::replay_viewers(&seats, &config);
+    if !viewers.is_empty() {
+        let player = request_player(&state, &headers)
+            .ok()
+            .flatten()
+            .ok_or_else(not_found)?;
+        if !viewers.contains(&player.id) {
+            return Err(not_found());
+        }
+    }
     Ok(Response::builder()
         .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "private, no-store")
+        .header(header::VARY, "Authorization")
         .body(axum::body::Body::from(bundle))
         .expect("static response parts"))
 }

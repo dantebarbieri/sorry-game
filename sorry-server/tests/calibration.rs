@@ -22,8 +22,7 @@ fn committed_calibration_passes_import_gates_for_this_build() {
 
 #[test]
 fn bot_manifest_ratings_match_calibration() {
-    let file: game_ratings::calibrate::CalibrationFile =
-        serde_json::from_str(CALIBRATION).unwrap();
+    let file: game_ratings::calibrate::CalibrationFile = serde_json::from_str(CALIBRATION).unwrap();
     let manifest: Value = serde_json::from_str(BOTS).unwrap();
     let bots = manifest["bots"].as_array().unwrap();
     for e in &file.fit.estimates {
@@ -32,7 +31,11 @@ fn bot_manifest_ratings_match_calibration() {
             .find(|b| b["strategy"] == e.id.as_str())
             .unwrap_or_else(|| panic!("{} missing from bots.json", e.id));
         let r = &bot["ratings"][file.pool.as_str()];
-        assert!((r["mu"].as_f64().unwrap() - e.latent).abs() < 1e-3, "{}", e.id);
+        assert!(
+            (r["mu"].as_f64().unwrap() - e.latent).abs() < 1e-3,
+            "{}",
+            e.id
+        );
         assert!((r["sigma"].as_f64().unwrap() - e.fixed_uncertainty).abs() < 1e-3);
         assert_eq!(
             r["display"].as_f64().unwrap(),

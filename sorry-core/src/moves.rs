@@ -200,9 +200,7 @@ pub fn legal_moves(
                     {
                         continue;
                     }
-                    if to_a == to_b
-                        && !matches!(rules.classify(to_a), Some(Space::Home(_)))
-                    {
+                    if to_a == to_b && !matches!(rules.classify(to_a), Some(Space::Home(_))) {
                         // Two of your own pawns can't end up stacked on the
                         // same outer-track or safety space — but Home is
                         // a stacking space, so a 7 split as e.g. {1, 2}

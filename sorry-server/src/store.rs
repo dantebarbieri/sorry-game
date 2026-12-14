@@ -15,7 +15,10 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use game_accounts::protocol::{OpenMatch, OutcomeKind, SeatOutcome, Terminal};
+use game_accounts::protocol::{
+    HISTORY_SCHEMA, HistoryEnd, HistoryReport, HistorySeatKind, OpenMatch, OutcomeKind, SeatEnd,
+    SeatOutcome, SeatResult, Terminal,
+};
 use game_accounts::store::{Acknowledged, LedgerEntry};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -82,6 +85,14 @@ pub struct GameConfig {
     /// Seats whose `Finished` outcome has been staged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub finished_reported: Vec<usize>,
+    /// Actions taken by a human (not a bot or the turn timer). Games with
+    /// none are not reported to the accounts history.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub human_actions: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -98,6 +109,8 @@ pub enum LedgerStage {
     Open(Box<OpenMatch>),
     Outcome(SeatOutcome),
     Terminal(Terminal),
+    /// Accounts history report (`accounts_history_outbox`).
+    History(Box<HistoryReport>),
 }
 
 #[derive(Debug)]
@@ -236,7 +249,81 @@ fn stage_ledger(
             });
             save_ledger(tx, local_ref, &entry)
         }
+        LedgerStage::History(report) => {
+            // History is best effort: a bad or conflicting report is logged
+            // and dropped, never blocking the game write it rides along with.
+            if let Err(e) = stage_history(tx, local_ref, report) {
+                tracing::error!(%local_ref, "could not stage history report: {e}");
+            }
+            Ok(())
+        }
     }
+}
+
+/// Mirrors `game_accounts::store::StoreTx::report_history`.
+fn stage_history(
+    tx: &Transaction<'_>,
+    local_ref: &str,
+    report: &HistoryReport,
+) -> rusqlite::Result<()> {
+    let seats: std::collections::HashSet<_> = report.seats.iter().map(|s| s.seat).collect();
+    if report.schema != HISTORY_SCHEMA
+        || report.seats.is_empty()
+        || report.seats.len() > 8
+        || seats.len() != report.seats.len()
+        || report.rules_version.is_empty()
+    {
+        return Err(ledger_error("invalid history report"));
+    }
+    let abandoned = report.end == HistoryEnd::Abandoned;
+    if report.seats.iter().any(|s| {
+        (s.kind == HistorySeatKind::Bot) != s.bot.is_some()
+            || (abandoned && (s.result != SeatResult::None || s.end == SeatEnd::Completed))
+            || (!abandoned && s.end == SeatEnd::Abandoned)
+    }) {
+        return Err(ledger_error("invalid history seat"));
+    }
+    let body = serde_json::to_string(report).map_err(json_error)?;
+    let existing: Option<String> = tx
+        .query_row(
+            "SELECT body FROM accounts_history_outbox WHERE local_ref = ?1",
+            params![local_ref],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match existing {
+        Some(stored) if stored == body => Ok(()),
+        Some(_) => Err(ledger_error("conflicting history report")),
+        None => {
+            tx.execute(
+                "INSERT INTO accounts_history_outbox (local_ref, body) VALUES (?1, ?2)",
+                params![local_ref, body],
+            )?;
+            Ok(())
+        }
+    }
+}
+
+fn write_replay(
+    tx: &Transaction<'_>,
+    local_ref: &str,
+    f: &FinishRecord<'_>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO game_replays
+            (local_ref, replay_format, rules_rev, engine_build, bundle, finished_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            local_ref,
+            f.replay_format,
+            f.rules_rev,
+            engine_build(),
+            f.bundle_json,
+            now
+        ],
+    )?;
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -387,6 +474,13 @@ impl Store {
                 next_attempt BIGINT NOT NULL DEFAULT 0,
                 parked       BIGINT NOT NULL DEFAULT 0,
                 deliverable  BIGINT NOT NULL DEFAULT 1
+            );
+            CREATE TABLE IF NOT EXISTS accounts_history_outbox (
+                local_ref    TEXT PRIMARY KEY,
+                body         TEXT NOT NULL,
+                attempts     BIGINT NOT NULL DEFAULT 0,
+                next_attempt BIGINT NOT NULL DEFAULT 0,
+                parked       BIGINT NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS game_rooms (
                 local_ref    TEXT PRIMARY KEY,
@@ -565,19 +659,7 @@ impl Store {
             params![local_ref, config_json, status, now],
         )?;
         if let Some(f) = finish {
-            tx.execute(
-                "INSERT OR REPLACE INTO game_replays
-                    (local_ref, replay_format, rules_rev, engine_build, bundle, finished_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    local_ref,
-                    f.replay_format,
-                    f.rules_rev,
-                    engine_build(),
-                    f.bundle_json,
-                    now
-                ],
-            )?;
+            write_replay(&tx, local_ref, &f, now)?;
             if !self.persistent {
                 tx.execute(
                     "DELETE FROM game_actions WHERE local_ref = ?1",
@@ -599,6 +681,73 @@ impl Store {
 
     pub fn set_status(&self, local_ref: &str, status: &str) -> rusqlite::Result<()> {
         self.set_status_with(local_ref, status, &[])
+    }
+
+    /// End a game without a result: status, an optional replay bundle (if
+    /// none is stored yet) and ledger/history items in one transaction.
+    pub fn end_game_with(
+        &self,
+        local_ref: &str,
+        status: &str,
+        replay: Option<FinishRecord<'_>>,
+        ledger: &[LedgerStage],
+    ) -> rusqlite::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_secs();
+        tx.execute(
+            "UPDATE game_rooms SET status = ?2, updated_at = ?3 WHERE local_ref = ?1",
+            params![local_ref, status, now],
+        )?;
+        if let Some(f) = replay {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM game_replays WHERE local_ref = ?1)",
+                params![local_ref],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                write_replay(&tx, local_ref, &f, now)?;
+            }
+        }
+        for stage in ledger {
+            stage_ledger(&tx, local_ref, stage)?;
+        }
+        tx.commit()
+    }
+
+    /// The staged (undelivered) history report for a game, if any.
+    pub fn history_report(&self, local_ref: &str) -> rusqlite::Result<Option<HistoryReport>> {
+        self.conn()
+            .query_row(
+                "SELECT body FROM accounts_history_outbox WHERE local_ref = ?1",
+                params![local_ref],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .map(|b| serde_json::from_str(&b).map_err(json_error))
+            .transpose()
+    }
+
+    /// Seats of a game as recorded at start (and on forfeit).
+    pub fn game_seats(
+        &self,
+        local_ref: &str,
+    ) -> rusqlite::Result<Option<(Vec<SeatRecord>, GameConfig)>> {
+        let row: Option<(String, String)> = self
+            .conn()
+            .query_row(
+                "SELECT seats, config FROM game_rooms WHERE local_ref = ?1",
+                params![local_ref],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(s, c)| {
+            Ok((
+                serde_json::from_str(&s).map_err(json_error)?,
+                serde_json::from_str(&c).map_err(json_error)?,
+            ))
+        })
+        .transpose()
     }
 
     /// Update a game's status together with ledger items (e.g. an

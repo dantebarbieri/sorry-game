@@ -97,14 +97,9 @@ impl Strategy for ReverseStrategy {
                             Move::SplitSeven { first, second } => {
                                 [first, second].iter().all(|leg| {
                                     if leg.pawn == primary {
-                                        distance_forward(
-                                            rules,
-                                            me_start_exit,
-                                            leg.to,
-                                            me,
-                                        )
-                                        .map(|d| d <= window)
-                                        .unwrap_or(true)
+                                        distance_forward(rules, me_start_exit, leg.to, me)
+                                            .map(|d| d <= window)
+                                            .unwrap_or(true)
                                     } else {
                                         true
                                     }

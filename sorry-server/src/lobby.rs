@@ -305,11 +305,7 @@ impl Lobby {
                 if should_remove {
                     if room.phase == RoomPhase::InGame
                         && let Some(local_ref) = &room.local_ref
-                        && let Err(e) = self.store.set_status_with(
-                            local_ref,
-                            store::STATUS_ABANDONED,
-                            &abandon_stages(room.ledger.is_some()),
-                        )
+                        && let Err(e) = room.abandon_game(store::STATUS_ABANDONED)
                     {
                         tracing::warn!("Could not mark {local_ref} abandoned: {e}");
                     }
