@@ -1328,3 +1328,47 @@ async fn replay_endpoint_requires_a_seated_account() {
         "anonymous stays open"
     );
 }
+
+/// The replay endpoint fails closed when the game's seat record is
+/// missing (404) or unreadable (500), even for a game that was anonymous.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replay_endpoint_fails_closed_without_seat_record() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let mut refs = vec![];
+    for _ in 0..2 {
+        let (code, _, _) = lobby
+            .create_room("Anon".into(), 2, Some("Standard".into()), None)
+            .unwrap();
+        let room = lobby.get_room(&code).unwrap();
+        {
+            let mut g = room.lock().await;
+            g.configure_slot(1, "Bot:Greedy").unwrap();
+            g.start_game().unwrap();
+        }
+        let r = local_ref_of(&room).await;
+        play_out(&room).await;
+        refs.push(r);
+    }
+    let (_state, addr) = spawn_state(lobby).await;
+    let get = |r: Uuid| reqwest::get(format!("http://{addr}/api/replays/{r}"));
+    assert_eq!(get(refs[0]).await.unwrap().status(), 200);
+
+    let db = rusqlite::Connection::open(env.dir.path().join("game.db")).unwrap();
+    db.execute(
+        "DELETE FROM game_rooms WHERE local_ref = ?1",
+        [refs[0].to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE game_rooms SET seats = 'not json' WHERE local_ref = ?1",
+        [refs[1].to_string()],
+    )
+    .unwrap();
+    assert_eq!(get(refs[0]).await.unwrap().status(), 404, "missing record");
+    assert_eq!(
+        get(refs[1]).await.unwrap().status(),
+        500,
+        "unreadable record"
+    );
+}

@@ -239,18 +239,29 @@ async fn replay_bundle(
 ) -> Result<Response, (StatusCode, String)> {
     let not_found = || (StatusCode::NOT_FOUND, "Replay not found".to_string());
     let store = state.lobby.store.clone();
+    let lookup_ref = local_ref.clone();
     let (bundle, seats) = tokio::task::spawn_blocking(move || {
-        let bundle = store.replay_bundle(&local_ref)?;
-        let seats = store.game_seats(&local_ref).ok().flatten();
-        Ok::<_, rusqlite::Error>((bundle, seats))
+        let Some(bundle) = store.replay_bundle(&lookup_ref)? else {
+            return Ok::<_, rusqlite::Error>((None, None));
+        };
+        Ok((Some(bundle), store.game_seats(&lookup_ref)?))
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    .map_err(|e| {
+        tracing::error!(%local_ref, "replay seat lookup failed: {e}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Replay lookup failed".to_string(),
+        )
+    })?;
     let bundle = bundle.ok_or_else(not_found)?;
-    let viewers = seats
-        .map(|(seats, config)| history::replay_viewers(&seats, &config))
-        .unwrap_or_default();
+    // Fail closed: without the seat record we can't tell who may view it.
+    let Some((seats, config)) = seats else {
+        tracing::warn!(%local_ref, "replay bundle without a game record; refusing");
+        return Err(not_found());
+    };
+    let viewers = history::replay_viewers(&seats, &config);
     if !viewers.is_empty() {
         let player = request_player(&state, &headers)
             .ok()
