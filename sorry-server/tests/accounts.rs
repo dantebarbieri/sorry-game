@@ -1224,6 +1224,7 @@ async fn rolled_back_action_stages_no_history() {
         forfeits: vec![],
         finished_reported: vec![],
         human_actions: 1,
+        seat_sides: None,
     };
     let report = build_report(HistoryInput {
         seats: &seats,
@@ -1371,4 +1372,218 @@ async fn replay_endpoint_fails_closed_without_seat_record() {
         500,
         "unreadable record"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Browser-played games (`POST /api/history/local`)
+// ---------------------------------------------------------------------------
+
+/// A finished local game: human Red (seat 0) against Greedy Yellow and
+/// Sidekick Green, played with the server's engine.
+fn local_game_body(client_game_id: Uuid, seed: u64) -> Value {
+    use sorry_core::{GreedyStrategy, InteractiveGame, StandardRules};
+    let sides = vec![0u8, 2, 3];
+    let mut game = InteractiveGame::new_with_strategy_names(
+        Box::new(StandardRules::with_seat_sides(sides.clone(), false)),
+        vec!["Human".into(), "Greedy".into(), "Sidekick".into()],
+        seed,
+    )
+    .unwrap();
+    let mut actions = vec![];
+    while !game.is_over() {
+        let a = game.get_bot_action(&GreedyStrategy).unwrap();
+        game.apply_action(a.clone()).unwrap();
+        actions.push(a);
+    }
+    let now = chrono_like(unix_now());
+    json!({
+        "schema": 1,
+        "client_game_id": client_game_id,
+        "rules_rev": sorry_core::RULES_REV,
+        "engine_build": "wasm-test",
+        "started_at": chrono_like(unix_now() - 300),
+        "ended_at": now,
+        "human_seat": 0,
+        "record": {
+            "rules": "Standard",
+            "seed": seed,
+            "seats": [
+                { "side": 0 },
+                { "side": 2, "strategy": "Greedy" },
+                { "side": 3, "strategy": "Sidekick" },
+            ],
+            "actions": actions,
+        }
+    })
+}
+
+fn chrono_like(secs: i64) -> String {
+    // RFC 3339 in UTC without pulling chrono into the tests.
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (h, m, s) = (rem / 3600, rem % 3600 / 60, rem % 60);
+    // Civil-from-days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(mo <= 2);
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
+}
+
+async fn post_local(
+    http: &reqwest::Client,
+    addr: SocketAddr,
+    token: Option<&str>,
+    body: &Value,
+) -> (u16, Value) {
+    let mut req = http
+        .post(format!("http://{addr}/api/history/local"))
+        .body(serde_json::to_vec(body).unwrap())
+        .header("content-type", "application/json");
+    if let Some(t) = token {
+        req = req.bearer_auth(t);
+    }
+    let res = req.send().await.unwrap();
+    let status = res.status().as_u16();
+    (status, res.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_game_is_verified_stored_and_reported() {
+    let env = Env::new().await;
+    let (_state, addr) = spawn_state(env.lobby()).await;
+    let http = reqwest::Client::new();
+    let claims = env.claims("Alice");
+    let token = env.fake.issuer.issue(&claims);
+    let other = env.fake.issuer.issue(&env.claims("Mallory"));
+    let id = Uuid::new_v4();
+    let body = local_game_body(id, 42);
+
+    let (status, res) = post_local(&http, addr, Some(&token), &body).await;
+    assert_eq!(status, 200, "{res}");
+    assert_eq!(res["status"], "stored");
+    let local_ref: Uuid = res["local_ref"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        local_ref,
+        sorry_server::local_history::local_ref(claims.sub, id)
+    );
+    assert_eq!(res["replay_url"], format!("/replay/{local_ref}"));
+
+    // Same body again: duplicate. A different body for the same id: 409.
+    let (status, res) = post_local(&http, addr, Some(&token), &body).await;
+    assert_eq!((status, res["status"].as_str()), (200, Some("duplicate")));
+    let mut changed = body.clone();
+    changed["engine_build"] = json!("other");
+    assert_eq!(post_local(&http, addr, Some(&token), &changed).await.0, 409);
+    // The same client id from another account is a different game.
+    assert_eq!(post_local(&http, addr, Some(&other), &body).await.0, 200);
+
+    env.deliver().await;
+    let h = env.fake.history(local_ref).expect("history delivered");
+    assert_eq!(h.end, HistoryEnd::Completed);
+    assert!(!h.rated);
+    assert_eq!(h.pool, "sorry:casual-standard");
+    assert_eq!(h.facets["mode"], json!("local"));
+    assert_eq!(h.facets["num_players"], json!(3));
+    assert!(h.replay.available);
+    assert_eq!(h.seats.len(), 3);
+    assert_eq!(h.seats[0].kind, HistorySeatKind::Full);
+    assert_eq!(h.seats[0].account_id, Some(claims.sub));
+    assert_eq!(h.seats[0].side.as_deref(), Some("Red"));
+    for (s, strategy, side) in [(1, "Greedy", "Yellow"), (2, "Sidekick", "Green")] {
+        let seat = &h.seats[s];
+        assert_eq!(seat.kind, HistorySeatKind::Bot);
+        assert_eq!(seat.bot.as_ref().unwrap().strategy, strategy);
+        assert_eq!(
+            seat.account_id,
+            env.accounts.bot_account(strategy),
+            "bot account linked"
+        );
+        assert!(seat.account_id.is_some());
+        assert_eq!(seat.side.as_deref(), Some(side));
+    }
+    assert_eq!(h.seats.iter().filter(|s| s.place == Some(1)).count(), 1);
+    assert!(h.duration_secs >= 299 && h.duration_secs <= 310);
+
+    // Replay: the submitter only.
+    let get = |t: Option<&str>| {
+        let mut req = http.get(format!("http://{addr}/api/replays/{local_ref}"));
+        if let Some(t) = t {
+            req = req.bearer_auth(t);
+        }
+        req.send()
+    };
+    assert_eq!(get(Some(&token)).await.unwrap().status(), 200);
+    assert_eq!(get(Some(&other)).await.unwrap().status(), 404);
+    assert_eq!(get(None).await.unwrap().status(), 404);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_game_auth_guest_and_rejections() {
+    let env = Env::new().await;
+    let (_state, addr) = spawn_state(env.lobby()).await;
+    let http = reqwest::Client::new();
+    let token = env.fake.issuer.issue(&env.claims("Alice"));
+    let body = local_game_body(Uuid::new_v4(), 7);
+
+    assert_eq!(post_local(&http, addr, None, &body).await.0, 401);
+    assert_eq!(post_local(&http, addr, Some("garbage"), &body).await.0, 401);
+
+    let mut guest = env.claims("Guest");
+    guest.kind = AccountKind::Guest;
+    let guest = env.fake.issuer.issue(&guest);
+    let (status, res) = post_local(&http, addr, Some(&guest), &body).await;
+    assert_eq!((status, res), (200, json!({ "status": "ignored" })));
+
+    let reject = |mutate: &dyn Fn(&mut Value)| {
+        let mut b = local_game_body(Uuid::new_v4(), 7);
+        mutate(&mut b);
+        b
+    };
+    // Unfinished.
+    let unfinished = reject(&|b| {
+        b["record"]["actions"].as_array_mut().unwrap().pop();
+    });
+    let (status, res) = post_local(&http, addr, Some(&token), &unfinished).await;
+    assert_eq!((status, &res["error"]), (422, &json!("invalid_record")));
+    // Illegal: a different seed makes the logged moves illegal.
+    let illegal = reject(&|b| b["record"]["seed"] = json!(8));
+    assert_eq!(post_local(&http, addr, Some(&token), &illegal).await.0, 422);
+    // Pass-and-play (two humans) and no human are rejected.
+    let two_humans = reject(&|b| b["record"]["seats"][1] = json!({ "side": 2 }));
+    assert_eq!(
+        post_local(&http, addr, Some(&token), &two_humans).await.0,
+        422
+    );
+    let wrong_seat = reject(&|b| b["human_seat"] = json!(1));
+    assert_eq!(
+        post_local(&http, addr, Some(&token), &wrong_seat).await.0,
+        422
+    );
+    let rules = reject(&|b| b["rules_rev"] = json!(sorry_core::RULES_REV + 1));
+    let (status, res) = post_local(&http, addr, Some(&token), &rules).await;
+    assert_eq!((status, &res["error"]), (422, &json!("unsupported_rules")));
+    assert_eq!(env.fake.history_count(), 0);
+    env.deliver().await;
+    assert_eq!(env.fake.history_count(), 0, "nothing stored or reported");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_game_submissions_are_rate_limited() {
+    let env = Env::new().await;
+    let (_state, addr) = spawn_state(env.lobby()).await;
+    let http = reqwest::Client::new();
+    let token = env.fake.issuer.issue(&env.claims("Alice"));
+    let junk = json!({ "schema": 1 });
+    for _ in 0..sorry_server::local_history::RATE_LIMIT {
+        assert_eq!(post_local(&http, addr, Some(&token), &junk).await.0, 422);
+    }
+    assert_eq!(post_local(&http, addr, Some(&token), &junk).await.0, 429);
+    let other = env.fake.issuer.issue(&env.claims("Bob"));
+    assert_eq!(post_local(&http, addr, Some(&other), &junk).await.0, 422);
 }

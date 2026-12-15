@@ -89,6 +89,10 @@ pub struct GameConfig {
     /// none are not reported to the accounts history.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub human_actions: u64,
+    /// Board side per seat when it isn't the rules' default (browser games
+    /// may skip colors).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat_sides: Option<Vec<u8>>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -509,6 +513,12 @@ impl Store {
                 engine_build  TEXT NOT NULL,
                 bundle        BLOB NOT NULL,
                 finished_at   INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS local_submissions (
+                local_ref   TEXT PRIMARY KEY,
+                account_id  TEXT NOT NULL,
+                body_sha256 TEXT NOT NULL,
+                received_at INTEGER NOT NULL
             );",
         )?;
         Ok(Self {
@@ -726,6 +736,100 @@ impl Store {
             .optional()?
             .map(|b| serde_json::from_str(&b).map_err(json_error))
             .transpose()
+    }
+
+    /// Body hash of a stored browser-game submission, if any.
+    pub fn local_submission(&self, local_ref: &str) -> rusqlite::Result<Option<String>> {
+        self.conn()
+            .query_row(
+                "SELECT body_sha256 FROM local_submissions WHERE local_ref = ?1",
+                params![local_ref],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    /// Store a verified browser-played game as a finished game (room,
+    /// actions, replay bundle) and stage its history report, all in one
+    /// transaction. Returns the hash already stored if `rec.local_ref` was
+    /// submitted before (nothing is written then).
+    pub fn store_local_game(
+        &self,
+        rec: &GameRoomRecord,
+        account_id: uuid::Uuid,
+        body_sha256: &str,
+        actions: &[ActionRecord],
+        finish: FinishRecord<'_>,
+        ledger: &[LedgerStage],
+    ) -> rusqlite::Result<Option<String>> {
+        let seats = serde_json::to_string(&rec.seats).map_err(json_error)?;
+        let config = serde_json::to_string(&rec.config).map_err(json_error)?;
+        let mut conn = self.conn();
+        if self.is_paused() {
+            return Err(paused_error());
+        }
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT body_sha256 FROM local_submissions WHERE local_ref = ?1",
+                params![rec.local_ref],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if existing.is_some() {
+            return Ok(existing);
+        }
+        let now = now_secs();
+        tx.execute(
+            "INSERT INTO local_submissions (local_ref, account_id, body_sha256, received_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![rec.local_ref, account_id.to_string(), body_sha256, now],
+        )?;
+        tx.execute(
+            "INSERT INTO game_rooms
+                (local_ref, room_code, seats, config, rules_rev, engine_build, status, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                rec.local_ref,
+                rec.room_code,
+                seats,
+                config,
+                rec.rules_rev,
+                rec.engine_build,
+                STATUS_FINISHED,
+                now
+            ],
+        )?;
+        if self.persistent {
+            for a in actions {
+                tx.execute(
+                    "INSERT INTO game_actions (local_ref, idx, actor_seat, action, state_hash, at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        rec.local_ref,
+                        a.idx as i64,
+                        a.actor_seat as i64,
+                        a.action_json,
+                        a.state_hash,
+                        now
+                    ],
+                )?;
+            }
+        }
+        write_replay(&tx, &rec.local_ref, &finish, now)?;
+        if !self.persistent {
+            tx.execute(
+                "DELETE FROM game_replays WHERE local_ref NOT IN (
+                    SELECT local_ref FROM game_replays ORDER BY finished_at DESC, rowid DESC LIMIT ?1
+                )",
+                params![MEMORY_REPLAY_CAP],
+            )?;
+        }
+        for stage in ledger {
+            stage_ledger(&tx, &rec.local_ref, stage)?;
+        }
+        tx.commit()?;
+        Ok(None)
     }
 
     /// Seats of a game as recorded at start (and on forfeit).

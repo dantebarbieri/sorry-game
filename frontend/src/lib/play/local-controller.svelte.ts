@@ -5,6 +5,7 @@ import { findLastPlay, type GameHistory, type PlayerAction } from '#lib/board/ac
 import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 import type { PlayController, PlaySetup } from './types';
 import { activeSeatSides, DEFAULT_SETUP } from './types';
+import type { FinishedLocalGame } from './local-history.ts';
 
 interface CreateResponse {
 	game_id: number;
@@ -22,6 +23,20 @@ export class LocalController implements PlayController {
 	#stepping = $state(false);
 	#setup = $state<PlaySetup>(DEFAULT_SETUP);
 	#gameId: number | null = null;
+	#onFinished: ((game: FinishedLocalGame) => void) | undefined;
+	/** Everything needed to replay the current game (for verified history). */
+	#record: {
+		clientGameId: string;
+		setup: PlaySetup;
+		seed: number;
+		startedAt: Date;
+		actions: PlayerAction[];
+		reported: boolean;
+	} | null = null;
+
+	constructor(onFinished?: (game: FinishedLocalGame) => void) {
+		this.#onFinished = onFinished;
+	}
 
 	get geometry() {
 		return this.#geometry;
@@ -71,17 +86,21 @@ export class LocalController implements PlayController {
 				const seat = setup.seats[side];
 				return seat.type === 'Bot' ? seat.strategy : 'Random';
 			});
+			const seed = Math.floor(Math.random() * 1_000_000_000);
 			const created = parseJsonOrThrow<CreateResponse>(
 				wasm.create_interactive_game(
-					JSON.stringify({
-						strategy_names,
-						seats: sides,
-						seed: Math.floor(Math.random() * 1_000_000_000),
-						rules: setup.rules
-					})
+					JSON.stringify({ strategy_names, seats: sides, seed, rules: setup.rules })
 				)
 			);
 			this.#gameId = created.game_id;
+			this.#record = {
+				clientGameId: crypto.randomUUID(),
+				setup: $state.snapshot(setup) as PlaySetup,
+				seed,
+				startedAt: new Date(),
+				actions: [],
+				reported: false
+			};
 			this.#gameState = created.state;
 			this.#lastStep = undefined;
 			this.#error = null;
@@ -99,12 +118,35 @@ export class LocalController implements PlayController {
 		const history = parseJsonOrThrow<GameHistory>(wasm.get_game_history(this.#gameId));
 		const play = findLastPlay(history, post.current_turn);
 		this.#gameState = post;
+		this.#reportIfFinished(history, wasm.get_engine_build());
 		if (play) {
 			this.#lastStep = {
 				record: play.record,
 				player: play.player,
 				nonce: (this.#lastStep?.nonce ?? 0) + 1
 			};
+		}
+	}
+
+	/** Hand a finished (not truncated) game to `onFinished`, once. */
+	#reportIfFinished(history: GameHistory, engineBuild: string) {
+		const rec = this.#record;
+		const s = this.#gameState;
+		if (!rec || rec.reported || !s || s.action_needed.type !== 'GameOver' || s.truncated) return;
+		rec.reported = true;
+		try {
+			this.#onFinished?.({
+				clientGameId: rec.clientGameId,
+				setup: rec.setup,
+				seed: rec.seed,
+				rulesRev: history.rules_rev ?? 0,
+				engineBuild,
+				startedAt: rec.startedAt,
+				endedAt: new Date(),
+				actions: rec.actions
+			});
+		} catch (e) {
+			console.warn('[history] local game not recorded:', e);
 		}
 	}
 
@@ -116,6 +158,7 @@ export class LocalController implements PlayController {
 			parseJsonOrThrow<StateResponse>(
 				wasm.apply_action(this.#gameId, JSON.stringify(action))
 			);
+			this.#record?.actions.push(action);
 			await this.#refreshAfterAction();
 		} catch (e) {
 			this.#error = e instanceof Error ? e.message : String(e);
@@ -130,13 +173,16 @@ export class LocalController implements PlayController {
 		if (an?.type !== 'ChooseMove' && an?.type !== 'ChooseCard') return;
 		// Whichever seat is up, call its configured strategy. Human seats
 		// never reach here because the UI gates `stepBot` on viewerCanMove.
-		const seatIdx = an.player;
-		const seat = this.#setup.seats[seatIdx];
+		const side = activeSeatSides(this.#setup)[an.player];
+		const seat = side === undefined ? undefined : this.#setup.seats[side];
 		const strategy = seat?.type === 'Bot' ? seat.strategy : 'Random';
 		this.#stepping = true;
 		try {
 			const wasm = await loadWasm();
-			parseJsonOrThrow<StateResponse>(wasm.apply_bot_action(this.#gameId, strategy));
+			const res = parseJsonOrThrow<StateResponse & { action: PlayerAction }>(
+				wasm.apply_bot_action(this.#gameId, strategy)
+			);
+			this.#record?.actions.push(res.action);
 			await this.#refreshAfterAction();
 		} catch (e) {
 			this.#error = e instanceof Error ? e.message : String(e);

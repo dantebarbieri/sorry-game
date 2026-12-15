@@ -79,9 +79,11 @@ pub fn build_report(input: HistoryInput<'_>) -> Option<HistoryReport> {
         .map(|g| g.history().winners.iter().map(|p| p.0 as usize).collect())
         .unwrap_or_default();
     let progress = game.map(|g| g.pawn_progress());
-    let sides = make_rules(&config.rules)
-        .map(|r| r.seat_sides(n))
-        .unwrap_or_else(|_| (0..n as u8).collect());
+    let sides = config.seat_sides.clone().unwrap_or_else(|| {
+        make_rules(&config.rules)
+            .map(|r| r.seat_sides(n))
+            .unwrap_or_else(|_| (0..n as u8).collect())
+    });
 
     let places: Option<Vec<u16>> = (!abandoned).then(|| {
         if play_out {

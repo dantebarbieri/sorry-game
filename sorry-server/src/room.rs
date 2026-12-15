@@ -604,6 +604,7 @@ impl Room {
             forfeits: self.forfeits.clone(),
             finished_reported: self.finished_reported.clone(),
             human_actions: self.human_actions,
+            seat_sides: None,
         }
     }
 

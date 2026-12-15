@@ -453,3 +453,11 @@ pub fn destroy_interactive_game(game_id: u32) -> String {
     let removed = INTERACTIVE_GAMES.with(|games| games.borrow_mut().remove(&game_id).is_some());
     serde_json::json!({ "removed": removed }).to_string()
 }
+
+/// Build identifier of this engine (sent with browser-game history).
+#[wasm_bindgen]
+pub fn get_engine_build() -> String {
+    option_env!("SORRY_ENGINE_BUILD")
+        .unwrap_or(concat!("sorry-wasm/", env!("CARGO_PKG_VERSION")))
+        .to_string()
+}

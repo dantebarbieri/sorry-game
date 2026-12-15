@@ -6,6 +6,7 @@
 	import { onlyPassIsLegal, passIsLegal } from '#lib/board/selection.ts';
 	import type { ActionNeeded, SplitLeg } from '#lib/board/actions.ts';
 	import { LocalController } from '#lib/play/local-controller.svelte.ts';
+	import { localHistory, submitLocalGame } from '#lib/play/local-history.svelte.ts';
 	import { OnlineController } from '#lib/play/online-controller.svelte.ts';
 	import {
 		activeSeatSides,
@@ -23,7 +24,7 @@
 	import ActiveTurnCard from '#lib/components/play/ActiveTurnCard.svelte';
 
 	const theme = useTheme();
-	const local = new LocalController();
+	const local = new LocalController(submitLocalGame);
 	const online = new OnlineController();
 
 	// `/rooms/{code}` (a matchmaking link) lands here as `?room=CODE`.
@@ -178,6 +179,9 @@
 		{#if mode === 'online' && online.gameOver && online.lobby?.last_replay_ref}
 			<OnlineReplayButton replayRef={online.lobby.last_replay_ref} baseUrl={online.baseUrl} />
 		{/if}
+		{#if mode === 'local' && local.gameOver && localHistory.saved}
+			<a class="saved-history" href={localHistory.saved.url}>Saved to your history</a>
+		{/if}
 		{#if mode === 'online' && online.updating}
 			<span class="updating" role="status">Updating… your move will be sent automatically</span>
 		{/if}
@@ -269,6 +273,12 @@
 		padding: 0.35rem 1rem;
 		background: rgba(0, 0, 0, 0.2);
 		border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+	}
+	.saved-history {
+		align-self: center;
+		margin-left: auto;
+		font-size: 0.85rem;
+		opacity: 0.8;
 	}
 	.updating {
 		align-self: center;
