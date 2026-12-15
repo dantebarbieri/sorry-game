@@ -2,6 +2,8 @@
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import AccountHeader from '#lib/components/AccountHeader.svelte';
+	import { accounts } from '#lib/play/accounts.svelte.ts';
+	import { installLocalHistory, watchAccount } from '#lib/play/local-history.svelte.ts';
 	import {
 		createThemeStore,
 		provideTheme,
@@ -16,6 +18,14 @@
 	const { children }: Props = $props();
 
 	const theme: ThemeStore = provideTheme(createThemeStore());
+
+	// Retry queued local-game history on load, sign-in, `online` and when
+	// the tab becomes visible.
+	$effect(() => installLocalHistory());
+	$effect(() => {
+		void accounts.client;
+		return watchAccount();
+	});
 
 	const navLinks = [
 		{ href: '/', label: 'Home' },

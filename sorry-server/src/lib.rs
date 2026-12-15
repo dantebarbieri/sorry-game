@@ -8,6 +8,7 @@ pub mod admin;
 pub mod compat;
 pub mod history;
 pub mod lobby;
+pub mod local_history;
 pub mod messages;
 pub mod queue;
 pub mod resume;
@@ -21,7 +22,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, Path, Query, State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{Json, Response};
 use axum::routing::{get, post};
@@ -40,6 +41,8 @@ pub struct AppStateInner {
     pub lobby: Lobby,
     /// Flipped to `true` on SIGTERM/Ctrl-C; open sockets close with 1012.
     pub shutdown: tokio::sync::watch::Sender<bool>,
+    /// `POST /api/history/local` per-account limiter.
+    pub local_history_limit: local_history::RateLimiter,
 }
 
 impl AppStateInner {
@@ -47,6 +50,7 @@ impl AppStateInner {
         Self {
             lobby,
             shutdown: tokio::sync::watch::channel(false).0,
+            local_history_limit: local_history::RateLimiter::default(),
         }
     }
 }
@@ -61,6 +65,10 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
         .route("/rooms/{code}/spectate", post(spectate_room))
         .route("/rooms/{code}/ws", get(ws_upgrade))
         .route("/replays/{local_ref}", get(replay_bundle))
+        .route(
+            "/history/local",
+            post(submit_local_game).layer(DefaultBodyLimit::max(local_history::MAX_BODY_BYTES)),
+        )
         .route("/me/rooms", get(my_rooms))
         .route("/meta", get(meta));
 
@@ -330,4 +338,91 @@ async fn my_rooms(
         }
     }
     Ok(Json(out))
+}
+
+/// `POST /api/history/local`: verify, store and report a finished
+/// browser-played game (see `local_history`).
+async fn submit_local_game(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    use local_history::{Rejection, StoreOutcome};
+    use serde_json::json;
+    let err = |code: StatusCode, e: &str| (code, Json(json!({ "error": e })));
+    let Some(accounts) = state.lobby.accounts.clone() else {
+        return Err(err(StatusCode::NOT_FOUND, "accounts_disabled"));
+    };
+    let token = accounts::bearer(
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()),
+    )
+    .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "unauthorized"))?;
+    let player = accounts
+        .verify(token)
+        .map_err(|_| err(StatusCode::UNAUTHORIZED, "unauthorized"))?;
+    if player.guest {
+        return Ok(Json(json!({ "status": "ignored" })));
+    }
+    let received = game_accounts::client::unix_now();
+    if !state.local_history_limit.allow(player.id, received) {
+        return Err(err(StatusCode::TOO_MANY_REQUESTS, "rate_limited"));
+    }
+    let invalid = || err(StatusCode::UNPROCESSABLE_ENTITY, "invalid_record");
+    let sub: local_history::LocalSubmission =
+        serde_json::from_slice(&body).map_err(|_| invalid())?;
+    let local_ref = local_history::local_ref(player.id, sub.client_game_id);
+    let sha = local_history::body_sha256(&body);
+    let store = state.lobby.store.clone();
+    let ok = |status: &str| {
+        Json(json!({
+            "status": status,
+            "local_ref": local_ref,
+            "replay_url": format!("/replay/{local_ref}"),
+        }))
+    };
+    let conflict = || err(StatusCode::CONFLICT, "conflict");
+    let internal = |e: String| {
+        tracing::error!(%local_ref, "local game submission failed: {e}");
+        err(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+    };
+    let outcome = tokio::task::spawn_blocking(move || {
+        match store.local_submission(&local_ref.to_string()) {
+            Ok(Some(h)) if h == sha => return Ok(Ok(StoreOutcome::Duplicate)),
+            Ok(Some(_)) => return Ok(Ok(StoreOutcome::Conflict)),
+            Ok(None) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        let verified =
+            match local_history::verify(&sub, &player, Some(&accounts), local_ref, received) {
+                Ok(v) => v,
+                Err(r) => return Ok(Err(r)),
+            };
+        local_history::store(&store, &verified, player.id, &sha)
+            .map(Ok)
+            .map_err(|e| {
+                if store::is_paused_error(&e) {
+                    "paused".to_string()
+                } else {
+                    e.to_string()
+                }
+            })
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?;
+    match outcome {
+        Ok(Ok(StoreOutcome::Stored)) => Ok(ok("stored")),
+        Ok(Ok(StoreOutcome::Duplicate)) => Ok(ok("duplicate")),
+        Ok(Ok(StoreOutcome::Conflict)) => Err(conflict()),
+        Ok(Err(Rejection::UnsupportedRules)) => {
+            Err(err(StatusCode::UNPROCESSABLE_ENTITY, "unsupported_rules"))
+        }
+        Ok(Err(Rejection::InvalidRecord(why))) => {
+            tracing::info!(%local_ref, "rejected local game: {why}");
+            Err(invalid())
+        }
+        Err(e) if e == "paused" => Err(err(StatusCode::SERVICE_UNAVAILABLE, "updating")),
+        Err(e) => Err(internal(e)),
+    }
 }

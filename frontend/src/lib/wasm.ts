@@ -20,6 +20,7 @@ interface WasmApi {
 	apply_bot_action: (game_id: number, strategy_name: string) => string;
 	get_game_history: (game_id: number) => string;
 	destroy_interactive_game: (game_id: number) => string;
+	get_engine_build: () => string;
 }
 
 export type { WasmApi };
