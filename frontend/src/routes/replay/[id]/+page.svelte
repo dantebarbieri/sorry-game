@@ -6,6 +6,7 @@
 	import ReplayDrawer from '#lib/components/sim/ReplayDrawer.svelte';
 	import { accounts, gameToken, probeAccounts } from '#lib/play/accounts.svelte.ts';
 	import { DEFAULT_SERVER_URL } from '#lib/play/rest-client.ts';
+	import { bundleSeatSides } from '#lib/play/replay-bundle.ts';
 	import { loadReplay, type ReplayLoad } from '#lib/play/replay-loader.ts';
 
 	const ref = $derived(page.params.id ?? '');
@@ -57,7 +58,11 @@
 				<li>{seat.symbol}: {seat.display_name}{seat.bot_strategy ? ` (${seat.bot_strategy})` : ''}</li>
 			{/each}
 		</ul>
-		<ReplayDrawer history={result.bundle.history} onClose={() => goto('/play')} />
+		<ReplayDrawer
+			history={result.bundle.history}
+			seatSides={bundleSeatSides(result.bundle)}
+			onClose={() => goto('/play')}
+		/>
 	{:else if result.kind === 'sign-in'}
 		<p>Sign in to view this replay.</p>
 		<p class="hint">Use the account menu above, then this page reloads the replay.</p>

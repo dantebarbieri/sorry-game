@@ -109,7 +109,12 @@
 			const myPawnSpace =
 				controller.gameState.pawn_positions[referencePawn.player]?.[referencePawn.pawn];
 			if (myPawnSpace !== undefined) {
-				return sortDestinationsByDistance(geom, referencePawn.player, myPawnSpace, raw);
+				return sortDestinationsByDistance(
+					geom,
+					sideOf(controller.gameState, referencePawn.player),
+					myPawnSpace,
+					raw
+				);
 			}
 		}
 		return raw;
@@ -127,6 +132,10 @@
 		lockedDestination: pendingLeg1 ? pendingLeg1.to : null,
 		currentPlayer: controller.gameState?.current_player ?? 0
 	}));
+
+	function sideOf(gs: GameStateView, player: number): number {
+		return gs.seat_sides?.[player] ?? player;
+	}
 
 	function cancelSplit() {
 		pendingLeg1 = null;
@@ -240,18 +249,19 @@
 		geom: BoardGeometry | null
 	): PickHit {
 		if (!geom) return hit;
+		const side = sideOf(gs, an.player);
 		let startSpace: SpaceId | null = null;
 		if (hit.kind === 'space') {
 			const spaceId = hit.spaceId;
 			const layout = geom.spaces.find((s) => s.id === spaceId);
-			if (layout && 'StartArea' in layout.kind && layout.kind.StartArea === an.player) {
+			if (layout && 'StartArea' in layout.kind && layout.kind.StartArea === side) {
 				startSpace = spaceId;
 			}
 		} else if (hit.player === an.player) {
 			const pawnPos = gs.pawn_positions[hit.player]?.[hit.pawn];
 			if (pawnPos !== undefined) {
 				const layout = geom.spaces.find((s) => s.id === pawnPos);
-				if (layout && 'StartArea' in layout.kind && layout.kind.StartArea === an.player) {
+				if (layout && 'StartArea' in layout.kind && layout.kind.StartArea === side) {
 					startSpace = pawnPos;
 				}
 			}
@@ -283,7 +293,7 @@
 	function onStepEnd(step: StepCommand) {
 		const geom = controller.geometry;
 		if (geom) {
-			onAnnouncement(describeAction(step.record, step.player, geom));
+			onAnnouncement(describeAction(step.record, step.player, geom, controller.gameState?.seat_sides));
 		}
 		if (canAutoStep()) void controller.stepBot();
 	}

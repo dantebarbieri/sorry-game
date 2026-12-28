@@ -306,7 +306,7 @@ pub fn legal_moves(
 fn can_step_from(rules: &dyn Rules, from: SpaceId, player: PlayerId) -> bool {
     match rules.classify(from) {
         Some(Space::Track(_)) => true,
-        Some(Space::Safety(owner, _)) => owner == player,
+        Some(Space::Safety(owner, _)) => owner == rules.side_of(player),
         _ => false,
     }
 }

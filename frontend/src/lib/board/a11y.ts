@@ -35,17 +35,17 @@ function describeMove(
 	const name = playerName(player, names);
 	switch (mv.type) {
 		case 'Advance':
-			return `${name} pawn ${mv.pawn} advanced ${mv.card_value} spaces to ${describeSpace(geometry, mv.to, names)}.`;
+			return `${name} pawn ${mv.pawn} advanced ${mv.card_value} spaces to ${describeSpace(geometry, mv.to)}.`;
 		case 'Retreat':
-			return `${name} pawn ${mv.pawn} moved back ${mv.card_value} to ${describeSpace(geometry, mv.to, names)}.`;
+			return `${name} pawn ${mv.pawn} moved back ${mv.card_value} to ${describeSpace(geometry, mv.to)}.`;
 		case 'StartPawn':
-			return `${name} pawn ${mv.pawn} left Start for ${describeSpace(geometry, mv.to, names)}.`;
+			return `${name} pawn ${mv.pawn} left Start for ${describeSpace(geometry, mv.to)}.`;
 		case 'Sorry':
-			return `${name} pawn ${mv.my_pawn} used Sorry! to bump ${playerName(mv.their_player, names)} pawn ${mv.their_pawn} back to Start and landed at ${describeSpace(geometry, mv.to, names)}.`;
+			return `${name} pawn ${mv.my_pawn} used Sorry! to bump ${playerName(mv.their_player, names)} pawn ${mv.their_pawn} back to Start and landed at ${describeSpace(geometry, mv.to)}.`;
 		case 'SwapEleven':
 			return `${name} pawn ${mv.my_pawn} swapped places with ${playerName(mv.their_player, names)} pawn ${mv.their_pawn}.`;
 		case 'SplitSeven':
-			return `${name} split a seven — pawn ${mv.first.pawn} moved ${mv.first.steps} to ${describeSpace(geometry, mv.first.to, names)}, pawn ${mv.second.pawn} moved ${mv.second.steps} to ${describeSpace(geometry, mv.second.to, names)}.`;
+			return `${name} split a seven — pawn ${mv.first.pawn} moved ${mv.first.steps} to ${describeSpace(geometry, mv.first.to)}, pawn ${mv.second.pawn} moved ${mv.second.steps} to ${describeSpace(geometry, mv.second.to)}.`;
 		case 'Pass':
 			return `${name} had no legal move and passed.`;
 	}
@@ -73,7 +73,7 @@ function describeSlides(
 	if (slides.length === 0) return { sentence: '', bumpsHandled: handled };
 	const parts = slides.map((s) => {
 		const owner = playerName(s.player, names);
-		return `${owner} pawn ${s.pawn} slid to ${describeSpace(geometry, s.to, names)}`;
+		return `${owner} pawn ${s.pawn} slid to ${describeSpace(geometry, s.to)}`;
 	});
 	return { sentence: ` ${parts.join('. ')}.`, bumpsHandled: handled };
 }
@@ -81,14 +81,16 @@ function describeSlides(
 /**
  * One-sentence natural-language description of a `Play` action suitable
  * for an ARIA live region. Composes move + slides + bumps in the order
- * they happen visually.
+ * they happen visually. `seatSides` maps players to board colors when
+ * the game skipped a color.
  */
 export function describeAction(
 	play: PlayRecord,
 	player: PlayerId,
 	geometry: BoardGeometry,
-	names: string[] = DEFAULT_PLAYER_NAMES
+	seatSides?: number[]
 ): string {
+	const names = seatSides?.map((side) => playerName(side)) ?? DEFAULT_PLAYER_NAMES;
 	const card = cardLabel(play.card) ?? play.card;
 	const header = `${playerName(player, names)} played ${card}. `;
 	const move = describeMove(play.mv, player, geometry, names);

@@ -19,11 +19,16 @@ export interface ReplayState extends GameStateView {}
 /**
  * Initial state at `t=0`: every pawn on its start area, full deck, empty
  * discard, no card drawn yet, `current_player = history.starting_player`.
+ * `seatSides` maps players to board colors when the game skipped a color.
  */
-export function initialReplayState(history: GameHistory, geometry: BoardGeometry): ReplayState {
+export function initialReplayState(
+	history: GameHistory,
+	geometry: BoardGeometry,
+	seatSides?: number[]
+): ReplayState {
 	const pawn_positions: SpaceId[][] = [];
 	for (let p = 0; p < history.num_players; p++) {
-		const layout = geometry.players[p];
+		const layout = geometry.players[seatSides?.[p] ?? p];
 		if (!layout) throw new Error(`geometry missing PlayerLayout for player ${p}`);
 		const row: SpaceId[] = [];
 		for (let pw = 0; pw < PAWNS_PER_PLAYER; pw++) row.push(layout.start_area);
@@ -40,7 +45,8 @@ export function initialReplayState(history: GameHistory, geometry: BoardGeometry
 		winners: [],
 		truncated: false,
 		current_turn: null,
-		action_needed: { type: 'GameOver', winners: [], truncated: false }
+		action_needed: { type: 'GameOver', winners: [], truncated: false },
+		seat_sides: seatSides
 	};
 }
 
@@ -101,7 +107,7 @@ function checkForWin(
 	geometry: BoardGeometry
 ): void {
 	if (state.winners.includes(player)) return;
-	const homeSpace = geometry.players[player]?.home;
+	const homeSpace = geometry.players[state.seat_sides?.[player] ?? player]?.home;
 	if (homeSpace === undefined) return;
 	const allHome = state.pawn_positions[player].every((s) => s === homeSpace);
 	if (allHome) state.winners.push(player);
@@ -164,8 +170,12 @@ export function advanceToTurn(
  * Replay the full history to get the final state, useful for tests and
  * for jumping the cursor to the end in O(n).
  */
-export function finalReplayState(history: GameHistory, geometry: BoardGeometry): ReplayState {
-	let state = initialReplayState(history, geometry);
+export function finalReplayState(
+	history: GameHistory,
+	geometry: BoardGeometry,
+	seatSides?: number[]
+): ReplayState {
+	let state = initialReplayState(history, geometry, seatSides);
 	for (let ti = 0; ti < history.turns.length; ti++) {
 		const turn = history.turns[ti];
 		state = advanceToTurn(state, turn, ti);

@@ -39,6 +39,16 @@ export interface ReplayBundle {
 	history: GameHistory;
 }
 
+const SIDE_SYMBOLS = ['Red', 'Blue', 'Yellow', 'Green'];
+
+/** Board color (side index) of each player in a bundle. */
+export function bundleSeatSides(bundle: ReplayBundle): number[] {
+	return bundle.header.seats.map((s) => {
+		const side = SIDE_SYMBOLS.indexOf(s.symbol);
+		return side < 0 ? s.seat : side;
+	});
+}
+
 /** Validate a decoded bundle. Throws on anything the viewer can't render. */
 export function parseReplayBundle(raw: unknown): ReplayBundle {
 	if (!raw || typeof raw !== 'object') throw new Error('Replay is not an object');

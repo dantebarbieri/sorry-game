@@ -66,6 +66,12 @@ pub trait Rules: Send + Sync {
         (0..num_players as u8).collect()
     }
 
+    /// The board side `player` occupies. The owner inside a `Space` is a
+    /// side, so compare it with this rather than with the player's index.
+    fn side_of(&self, player: PlayerId) -> PlayerId {
+        player
+    }
+
     /// Publish a normalized `[-1, 1]` layout for every `SpaceId` on this
     /// board, plus per-player adjacency and slide data. One-shot snapshot —
     /// immutable for the life of a game; consumed by the renderer.
@@ -220,13 +226,6 @@ impl StandardRules {
         Self::build(play_out, sides)
     }
 
-    /// Side index for the given engine player — the color their pawns
-    /// belong to. Used internally by every function that needs to map
-    /// a PlayerId onto a specific region of the board.
-    pub fn side_of(&self, player: PlayerId) -> PlayerId {
-        PlayerId(self.seat_sides[player.0 as usize])
-    }
-
     /// Number of players configured for this rules instance.
     pub fn num_players(&self) -> usize {
         self.seat_sides.len()
@@ -378,6 +377,10 @@ impl Rules for StandardRules {
 
     fn seat_sides(&self, _num_players: usize) -> Vec<u8> {
         self.seat_sides.clone()
+    }
+
+    fn side_of(&self, player: PlayerId) -> PlayerId {
+        PlayerId(self.seat_sides[player.0 as usize])
     }
 
     fn board_geometry(&self) -> BoardGeometry {
@@ -634,7 +637,7 @@ impl Rules for StandardRules {
     }
 
     fn is_winner(&self, board: &BoardState, player: PlayerId) -> bool {
-        let home = home_id(player);
+        let home = self.home(player);
         board.pawns_of(player).iter().all(|s| *s == home)
     }
 
@@ -672,6 +675,20 @@ impl Rules for StandardRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn winner_is_judged_by_board_side_when_colors_are_skipped() {
+        let r = StandardRules::with_seat_sides(vec![0, 2], false);
+        let p = PlayerId(1);
+        let starts = [r.start_area(PlayerId(0)), r.start_area(p)];
+        let mut board = BoardState::fresh(2, 4, &starts);
+        assert!(!r.is_winner(&board, p));
+        for pawn in 0..4 {
+            board.set_position(p, crate::board::PawnId(pawn), r.home(p));
+        }
+        assert!(r.is_winner(&board, p));
+        assert_eq!(r.resolve_winners(&board, 2), vec![p]);
+    }
 
     #[test]
     fn space_count_is_88() {
