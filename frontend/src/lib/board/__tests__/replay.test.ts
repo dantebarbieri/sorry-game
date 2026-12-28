@@ -258,3 +258,20 @@ describe('finalReplayState', () => {
 		expect(s.deck_remaining).toBe(45 - 3);
 	});
 });
+
+describe('Holding Grudges', () => {
+	it('leaves dealt hands out of the deck and shows the chosen card', () => {
+		const geometry = stubGeometry(4);
+		const start = initialReplayState(historyShell({ rules_name: 'Standard+Grudges3' }), geometry);
+		expect(start.deck_remaining).toBe(33);
+		const drawn = applyHistoryAction(start, 0, { type: 'Draw', card: 'Five' }, geometry);
+		const chosen = applyHistoryAction(
+			drawn,
+			0,
+			{ type: 'ChooseCard', hand_index: 1, card: 'One' },
+			geometry
+		);
+		expect(chosen.deck_remaining).toBe(32);
+		expect(chosen.drawn_card).toBe('One');
+	});
+});

@@ -101,7 +101,8 @@ cd frontend && pnpm check                       # svelte-check
 
 - **Trait objects for hot-swappability** — `Rules` and `Strategy` are trait objects (`Box<dyn Rules>`, `Box<dyn Strategy>`). Rule variants and strategies are selected at runtime by name.
 - **No hardcoded board** — board topology lives in `Rules`, not in constants. Alternate board shapes must not require changes to `Game` or `Strategy` internals.
-- **Flexible hand size** — the engine handles hand size ≥ 1 as a first-class parameter. For standard Sorry! (hand size = 1, play immediately), the player-choice step is a no-op; variants with larger hands expose the choice through `Strategy::choose_card`.
+- **Flexible hand size** — `Rules::hand_size()` is 0 for standard Sorry! (play the drawn card). **Holding Grudges** holds 1–5 cards: draw into the hand, then choose one through `Strategy::choose_card`. Any card may be chosen, but one that can move must move.
+- **Rules names** — a base (`Standard`, `PlayOut`) plus an optional `+Grudges<n>`, such as `PlayOut+Grudges3`. Parse them with `RulesName` (Rust) or `play/rules-name.ts` (frontend); never compare whole names to test for Play Out.
 - **Deterministic replay** — all randomness flows through a seedable RNG. `GameHistory` + seed reproduces any game exactly.
 - **Frontend is purely a consumer** — all game logic lives in Rust (core + WASM + server). The frontend reads state and renders; it does not compute legal moves or apply rules.
 - **Narrow serialization boundary** — the WASM↔JS and server↔client boundaries pass JSON-serialized structs. Keep the interface small.
@@ -119,6 +120,8 @@ cd frontend && pnpm check                       # svelte-check
 ## Strategies
 
 All strategies below are implemented in `sorry-core`. Each exposes its name, one-line description, and a complexity tier (`Trivial` / `Low` / `Medium`) via its `describe()` impl, which `/rules` and `/simulate` read through `get_strategy_descriptions()`. Keep this section authoritative for the full specs so `/rules` can stay brief. All strategies receive a `StrategyView` with all public knowledge (hand, pawn positions for all players, discard contents, deck size) and must route non-determinism through the provided `rng`.
+
+In Holding Grudges, the default `choose_card` asks the strategy's own `choose_move` for the best move across the whole hand and plays that card, so the priorities below also pick the card. If passing looks best, it discards the least useful card that can't move. **Random** picks a card at random. Win rates are in `docs/calibration.md`.
 
 - **Random** *(Trivial)* — picks a legal move uniformly at random. Baseline.
 

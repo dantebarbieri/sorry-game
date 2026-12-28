@@ -3,7 +3,8 @@ import type { GameStateView } from '#lib/board/state.ts';
 import type { PlayerAction } from '#lib/board/actions.ts';
 import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
 
-export type Ruleset = 'Standard' | 'PlayOut';
+/** A rules name; see `rules-name.ts`. */
+export type Ruleset = string;
 
 export type SeatKind =
 	| { type: 'Human' }

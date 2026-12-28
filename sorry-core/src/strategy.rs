@@ -1,9 +1,9 @@
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
-use crate::board::{PlayerId, SpaceId};
+use crate::board::{BoardState, PlayerId, SpaceId};
 use crate::card::Card;
-use crate::moves::Move;
+use crate::moves::{Move, legal_moves};
 use crate::rules::Rules;
 
 /// Public information available to a strategy when it is asked to make a
@@ -47,6 +47,23 @@ pub enum Complexity {
     High,
 }
 
+/// How much a card is worth holding on to; the lowest is discarded first.
+fn keep_value(card: Card) -> u8 {
+    match card {
+        Card::Twelve => 0,
+        Card::Eight => 1,
+        Card::Five => 2,
+        Card::Three => 3,
+        Card::Ten => 4,
+        Card::Four => 5,
+        Card::Seven => 6,
+        Card::Eleven => 7,
+        Card::Two => 8,
+        Card::One => 9,
+        Card::Sorry => 10,
+    }
+}
+
 pub trait Strategy: Send + Sync {
     fn name(&self) -> &str;
 
@@ -58,11 +75,37 @@ pub trait Strategy: Send + Sync {
         }
     }
 
-    /// Only invoked when `Rules::hand_size() > 1`. Returns an index into
-    /// `view.hand`. Default implementation plays the first card.
+    /// Only invoked when `Rules::hand_size() > 0`. Returns an index into
+    /// `view.hand`.
+    ///
+    /// The default asks `choose_move` for the best move across the whole
+    /// hand and plays the card it belongs to, so each strategy's own
+    /// priorities pick the card. When passing looks best, it throws away
+    /// the least useful card that can't move.
     fn choose_card(&self, view: &StrategyView, rules: &dyn Rules, rng: &mut dyn RngCore) -> usize {
-        let _ = (view, rules, rng);
-        0
+        let board = BoardState::from_positions(view.pawn_positions.clone());
+        let options: Vec<Vec<Move>> = view
+            .hand
+            .iter()
+            .map(|c| legal_moves(rules, &board, view.my_player, *c))
+            .collect();
+        let mut all: Vec<Move> = Vec::new();
+        for mv in options.iter().flatten() {
+            if !all.contains(mv) {
+                all.push(mv.clone());
+            }
+        }
+        // `card` only matters to strategies that treat some cards as an
+        // order to act (Reverse retreats on a 4 or 10). A plain card lets
+        // them weigh the whole hand instead.
+        let mv = self.choose_move(view, rules, Card::Three, &all, rng);
+        (0..view.hand.len())
+            .filter(|i| options[*i].contains(&mv))
+            .min_by_key(|i| match mv {
+                Move::Pass => keep_value(view.hand[*i]),
+                _ => 0,
+            })
+            .unwrap_or(0)
     }
 
     /// Pick a move from the provided legal set. Implementations MUST return

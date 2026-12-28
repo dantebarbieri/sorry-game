@@ -34,4 +34,17 @@ export interface GameStateView {
 	 *  the palette index for player `p`'s pawns. Defaults to identity
 	 *  `[0, 1, 2, 3]` when the engine doesn't emit it (older payloads). */
 	seat_sides?: number[];
+	/** Cards held by each player in Holding Grudges; null when hidden. */
+	hands?: (string[] | null)[];
+}
+
+/** Whether nothing on the table moved between two states, as when a player
+ *  picks a card from their hand but hasn't played it yet. */
+export function sameTable(a: GameStateView, b: GameStateView): boolean {
+	return (
+		a.deck_remaining === b.deck_remaining &&
+		a.discard.length === b.discard.length &&
+		a.winners.length === b.winners.length &&
+		JSON.stringify(a.pawn_positions) === JSON.stringify(b.pawn_positions)
+	);
 }

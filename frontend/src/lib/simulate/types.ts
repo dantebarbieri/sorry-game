@@ -2,7 +2,8 @@ import type { GameHistory } from '#lib/board/actions.ts';
 
 export interface SimConfig {
 	num_games: number;
-	rules: 'Standard' | 'PlayOut';
+	/** A rules name; see `play/rules-name.ts`. */
+	rules: string;
 	/** Per-player strategy name. Length defines player count. */
 	strategies: string[];
 	/** Base seed. Game k uses `base_seed + k` so runs are reproducible. */

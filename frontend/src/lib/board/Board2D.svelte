@@ -15,7 +15,7 @@
 		type Point
 	} from './planar';
 	import type { BoardSkin } from './skins';
-	import type { GameStateView } from './state';
+	import { sameTable, type GameStateView } from './state';
 	import { easeInOutCubic, tween, wait } from './timeline';
 
 	interface Props {
@@ -125,6 +125,8 @@
 			if (step) processedNonce = step.nonce;
 			if (isNew && previous) {
 				animate(previous, state, step);
+			} else if (previous && sameTable(previous, state)) {
+				// Only the pending decision changed; leave running animations alone.
 			} else {
 				generation++;
 				discardActor = step?.player ?? null;

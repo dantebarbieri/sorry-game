@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sorry_core::{ActionNeeded, InteractiveGame, PlayerAction};
+use sorry_core::{ActionNeeded, InteractiveGame, PlayerAction, RulesName};
 use uuid::Uuid;
 
 use crate::accounts::Accounts;
@@ -49,7 +49,7 @@ pub struct LocalSubmission {
 /// Everything needed to replay a browser game.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalRecord {
-    /// `"Standard"` or `"PlayOut"`.
+    /// A rules name (see [`RulesName`]), for example `"PlayOut"`.
     pub rules: String,
     pub seed: u64,
     /// One entry per engine player, in engine order.
@@ -152,7 +152,7 @@ pub fn verify(
         return Err(Rejection::UnsupportedRules);
     }
     let rec = &sub.record;
-    if !matches!(rec.rules.as_str(), "Standard" | "PlayOut") {
+    if RulesName::parse(&rec.rules).is_none() {
         return Err(Rejection::UnsupportedRules);
     }
     let n = rec.seats.len();

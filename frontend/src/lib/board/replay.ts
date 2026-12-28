@@ -11,6 +11,7 @@
 import type { BoardGeometry, SpaceId } from './geometry';
 import type { GameHistory, HistoryAction, PlayRecord, TurnRecord } from './actions';
 import type { GameStateView } from './state';
+import { parseRules } from '../play/rules-name';
 
 const PAWNS_PER_PLAYER = 4;
 
@@ -40,7 +41,9 @@ export function initialReplayState(
 		current_player: history.starting_player,
 		turn_count: 0,
 		drawn_card: null,
-		deck_remaining: history.initial_deck_order.length,
+		deck_remaining:
+			history.initial_deck_order.length -
+			parseRules(history.rules_name).handSize * history.num_players,
 		discard: [],
 		winners: [],
 		truncated: false,
@@ -130,8 +133,8 @@ export function applyHistoryAction(
 			next.drawn_card = action.card;
 			break;
 		case 'ChooseCard':
-			// Hand-size-0 variants never emit this; higher variants would
-			// affect the hand, which we don't model in ReplayState.
+			// Holding Grudges only: the card played comes from the hand.
+			next.drawn_card = action.card;
 			break;
 		case 'Play':
 			applyPlay(next, player, action);

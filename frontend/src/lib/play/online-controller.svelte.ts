@@ -29,7 +29,8 @@ function playerViewToGameState(pv: PlayerView): GameStateView {
 		truncated: pv.truncated,
 		current_turn: null,
 		action_needed: pv.action_needed,
-		seat_sides: pv.seat_sides
+		seat_sides: pv.seat_sides,
+		hands: pv.hands
 	};
 }
 
@@ -109,8 +110,8 @@ export class OnlineController implements PlayController {
 		this.#status = 'connecting';
 		this.#error = null;
 		// Load board geometry once — rules name comes from the server's
-		// lobby state on first `RoomState` message. For Standard and
-		// PlayOut the geometry is identical, so load Standard here and
+		// lobby state on first `RoomState` message. The geometry is the
+		// same for every current variant, so load Standard here and
 		// trust that no variant with a different topology is active.
 		try {
 			const wasm = await loadWasm();

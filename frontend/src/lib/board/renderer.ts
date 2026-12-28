@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { BoardGeometry, SpaceId } from './geometry';
 import { toPlanar, isTrack } from './geometry';
 import type { BoardSkin } from './skins';
-import type { GameStateView } from './state';
+import { sameTable, type GameStateView } from './state';
 import type { PlayRecord } from './actions';
 import { Animator } from './animator';
 import { Interaction, type PickHit } from './interaction';
@@ -373,6 +373,12 @@ export class BoardRenderer {
 			return;
 		}
 		this.ensurePawns(state);
+		if (!record && this.previousState && sameTable(this.previousState, state)) {
+			// Only the pending decision changed; leave running animations alone.
+			this.driveActiveCard(this.previousState, state);
+			this.previousState = state;
+			return;
+		}
 		// A step implies a fresh actor for the discard top card; a stateless
 		// refresh (New Game, reset) clears it so the face reverts to neutral.
 		if (player != null) {

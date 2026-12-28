@@ -11,11 +11,13 @@ A web-based [Sorry!](https://en.wikipedia.org/wiki/Sorry!_(game)) board game —
 ### Shipped
 
 - **Rust core engine** — full Sorry! rules (Standard + a "Play Out" variant that establishes 1st→4th placement), deterministic seeded RNG, `GameHistory` captures every action for reproducible replay.
-- **3D board renderer** — procedural three.js scene with classic square topology, animated pawn motion including hop arcs, slides, bumps, and 7-splits. LIGHT / DARK skin palettes on the same geometry; future texture-driven themes (Classic / Modern / Neon) slot into the same `BoardSkin` interface.
+- **2D board** (default) — a flat SVG board that turns to face you, marks the pawns you can move and animates every move. Switch between 2D and 3D in the header.
+- **3D board renderer** (optional) — procedural three.js scene with classic square topology, animated pawn motion including hop arcs, slides, bumps, and 7-splits. LIGHT / DARK skin palettes on the same geometry; future texture-driven themes (Classic / Modern / Neon) slot into the same `BoardSkin` interface.
 - **Interactive local play** (`/renderer-probe`) — click or keyboard-navigate your pawn and its highlighted legal destinations; the engine validates every action. Handles Sorry! bumps, 11-Swap, 7-Splits with a two-step on-board picker, and an 11 "may" Pass election. ARIA live region announces every turn.
 - **Per-seat viewer** with animated camera rotation to that seat's edge view (500 ms ease).
 - **Replay** (`/replay/{local_ref}`, legacy `/replay?ref=`) — a finished online game's stored replay bundle (participants only for account games; see `docs` in game-accounts `history.md`). The simulator's per-game replay runs a simulated game entirely client-side, steps forward / back / scrubs through every play with animation, auto-play, and a final placement readout. Pure TS reducer, no WASM calls mid-replay.
 - **Play Out variant** — an alternate ruleset that continues after the first finisher so the game resolves full placement order.
+- **Holding Grudges variation** — hold a hand of 1–5 cards (3 suggested): draw one, then play any card you hold. A 2 repeats the turn. Combines with Standard or Play Out, locally, online and in the simulator. Unrated.
 
 ### Roadmap
 

@@ -172,7 +172,54 @@ pub fn safety_entry_track(p: PlayerId) -> u32 {
     p.0 as u32 * SIDE_LEN + 2
 }
 
+/// Largest hand the Holding Grudges variant allows.
+pub const MAX_HAND_SIZE: usize = 5;
+
+/// A rules name split into its parts. Names are `Standard` or `PlayOut`,
+/// plus `+Grudges<n>` when players hold a hand of `n` cards, for example
+/// `PlayOut+Grudges3`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RulesName {
+    pub play_out: bool,
+    /// 0 when cards are played as they are drawn.
+    pub hand_size: usize,
+}
+
+impl RulesName {
+    pub fn parse(name: &str) -> Option<Self> {
+        let (base, hand_size) = match name.split_once("+Grudges") {
+            None => (name, 0),
+            Some((base, size)) => {
+                let n = (1..=MAX_HAND_SIZE).find(|n| n.to_string() == size)?;
+                (base, n)
+            }
+        };
+        let play_out = match base {
+            "Standard" => false,
+            "PlayOut" => true,
+            _ => return None,
+        };
+        Some(Self {
+            play_out,
+            hand_size,
+        })
+    }
+}
+
+impl std::fmt::Display for RulesName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.play_out { "PlayOut" } else { "Standard" })?;
+        if self.hand_size > 0 {
+            write!(f, "+Grudges{}", self.hand_size)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct StandardRules {
+    name: String,
+    /// Cards held between turns (Holding Grudges); 0 plays the drawn card.
+    hand_size: usize,
     spaces: Vec<Space>,
     /// Play Out variant flag. When true, the game continues after the
     /// first finisher so remaining players establish a full placement
@@ -196,6 +243,35 @@ impl Default for StandardRules {
 }
 
 impl StandardRules {
+    /// Build the rules called `name`, optionally with a seat→side mapping
+    /// (see [`Self::with_seat_sides`]). An empty name means Standard.
+    pub fn from_name(name: &str, sides: Option<Vec<u8>>) -> Result<Self, String> {
+        let parsed = RulesName::parse(if name.is_empty() { "Standard" } else { name })
+            .ok_or_else(|| format!("unknown rules variant: {name}"))?;
+        let sides = sides.unwrap_or_else(|| (0..NUM_SIDES as u8).collect());
+        let distinct = sides
+            .iter()
+            .enumerate()
+            .all(|(i, s)| (*s as u32) < NUM_SIDES && !sides[..i].contains(s));
+        if sides.is_empty() || !distinct {
+            return Err("invalid seat sides".to_string());
+        }
+        Ok(Self::with_seat_sides(sides, parsed.play_out).with_hand_size(parsed.hand_size))
+    }
+
+    /// Holding Grudges: keep a hand of `hand_size` cards. Each turn draws
+    /// one card into the hand and plays any one card from it.
+    pub fn with_hand_size(mut self, hand_size: usize) -> Self {
+        assert!(hand_size <= MAX_HAND_SIZE, "hand size {hand_size} too big");
+        self.hand_size = hand_size;
+        self.name = RulesName {
+            play_out: self.play_out,
+            hand_size,
+        }
+        .to_string();
+        self
+    }
+
     pub fn new() -> Self {
         Self::build(false, (0u8..NUM_SIDES as u8).collect())
     }
@@ -248,6 +324,12 @@ impl StandardRules {
             spaces.push(Space::Home(PlayerId(p)));
         }
         Self {
+            name: RulesName {
+                play_out,
+                hand_size: 0,
+            }
+            .to_string(),
+            hand_size: 0,
             spaces,
             play_out,
             seat_sides,
@@ -274,7 +356,11 @@ impl StandardRules {
 
 impl Rules for StandardRules {
     fn name(&self) -> &str {
-        if self.play_out { "PlayOut" } else { "Standard" }
+        &self.name
+    }
+
+    fn hand_size(&self) -> usize {
+        self.hand_size
     }
 
     fn build_deck(&self) -> Vec<Card> {
@@ -688,6 +774,31 @@ mod tests {
         }
         assert!(r.is_winner(&board, p));
         assert_eq!(r.resolve_winners(&board, 2), vec![p]);
+    }
+
+    #[test]
+    fn rules_names_round_trip() {
+        for name in [
+            "Standard",
+            "PlayOut",
+            "Standard+Grudges1",
+            "PlayOut+Grudges5",
+        ] {
+            assert_eq!(RulesName::parse(name).unwrap().to_string(), name);
+            assert_eq!(StandardRules::from_name(name, None).unwrap().name(), name);
+        }
+        for bad in [
+            "Nope",
+            "Standard+Grudges",
+            "Standard+Grudges0",
+            "Standard+Grudges6",
+            "Standard+Grudges03",
+            "+Grudges3",
+        ] {
+            assert!(StandardRules::from_name(bad, None).is_err(), "{bad}");
+        }
+        assert!(StandardRules::from_name("Standard", Some(vec![0, 0])).is_err());
+        assert!(StandardRules::from_name("Standard", Some(vec![4])).is_err());
     }
 
     #[test]

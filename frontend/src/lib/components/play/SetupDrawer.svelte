@@ -3,11 +3,13 @@
 	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 	import type { PlaySetup, SeatKind, Ruleset } from '#lib/play/types.ts';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
+	import RulesPicker from './RulesPicker.svelte';
+	import { parseRules } from '#lib/play/rules-name.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
 
 	interface StrategyDescription {
 		name: string;
-		description: string;
+		summary: string;
 		complexity: string;
 	}
 
@@ -28,7 +30,7 @@
 	let seats = $state<SeatKind[]>([]);
 	let availableRules = $state<string[]>(['Standard', 'PlayOut']);
 	let availableStrategies = $state<StrategyDescription[]>([
-		{ name: 'Random', description: 'Picks a legal move uniformly at random.', complexity: 'Trivial' }
+		{ name: 'Random', summary: 'Picks a legal move uniformly at random.', complexity: 'Trivial' }
 	]);
 
 	// Keep local state in sync when the parent reopens with a different setup.
@@ -87,21 +89,20 @@
 		</header>
 
 		<div class="section">
-			<label class="block">
-				<span class="section-title">Rules</span>
-				<select bind:value={rules}>
-					{#each availableRules as r (r)}
-						<option value={r}>{r}</option>
-					{/each}
-				</select>
-			</label>
+			<RulesPicker value={rules} bases={availableRules} onChange={(r) => (rules = r)} />
 			<p class="hint">
-				{#if rules === 'Standard'}
+				{#if parseRules(rules).base === 'Standard'}
 					Standard — first player to land all four pawns home wins.
-				{:else if rules === 'PlayOut'}
+				{:else}
 					Play Out — play continues until every placement (1st→4th) is decided.
 				{/if}
 			</p>
+			{#if parseRules(rules).handSize > 0}
+				<p class="hint">
+					Holding Grudges — draw a card into your hand, then play any card you hold. A 2 lets
+					you do it again.
+				</p>
+			{/if}
 		</div>
 
 		<div class="section">
@@ -134,7 +135,7 @@
 								<option value="Human">Human</option>
 								<option value="Empty">Not playing</option>
 								{#each availableStrategies as s (s.name)}
-									<option value={'Bot:' + s.name} title={s.description}>Bot · {s.name}</option>
+									<option value={'Bot:' + s.name} title={s.summary}>Bot · {s.name}</option>
 								{/each}
 							</select>
 						</div>
@@ -210,11 +211,6 @@
 		text-transform: uppercase;
 		letter-spacing: 0.08em;
 		opacity: 0.65;
-	}
-	.block {
-		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
 	}
 	select {
 		background: rgba(255, 255, 255, 0.06);

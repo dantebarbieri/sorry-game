@@ -14,6 +14,8 @@
 	import type { OnlineController, OnlineRole } from '#lib/play/online-controller.svelte.ts';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
+	import RulesPicker from './RulesPicker.svelte';
+	import { rulesLabel } from '#lib/play/rules-name.ts';
 	import OnlineReplayButton from './OnlineReplayButton.svelte';
 	import type { AccountState } from '@danteb/accounts-client';
 	import { accounts, gameToken, probeAccounts } from '#lib/play/accounts.svelte.ts';
@@ -388,13 +390,7 @@
 						<option value={4}>4</option>
 					</select>
 				</label>
-				<label>
-					Rules
-					<select bind:value={rulesChoice}>
-						<option value="Standard">Standard</option>
-						<option value="PlayOut">PlayOut</option>
-					</select>
-				</label>
+				<RulesPicker value={rulesChoice} onChange={(r) => (rulesChoice = r)} />
 				<button class="primary" onclick={doCreate} disabled={mode !== 'landing'}>Create</button>
 			</fieldset>
 
@@ -478,6 +474,7 @@
 					{lobby.room_code}
 				</button>
 				<span class="phase">{phase}</span>
+				<span class="hint">{rulesLabel(lobby.rules)}</span>
 				{#if lobby.ledger === 'rated'}
 					<span class="badge-rated" title="Reported to {accounts.info?.rated_pool ?? 'ratings'}">Rated</span>
 				{:else if lobby.ledger === 'casual'}
@@ -509,6 +506,16 @@
 				<button onclick={disconnect}>Leave</button>
 			</div>
 		</header>
+
+		{#if isHost && !queued && phase === 'lobby'}
+			<div class="lobby-rules">
+				<RulesPicker
+					value={lobby.rules}
+					bases={lobby.available_rules}
+					onChange={(r) => controller.setRules(r)}
+				/>
+			</div>
+		{/if}
 
 		<section class="slots">
 			{#each lobby.players as player (player.slot)}
@@ -600,6 +607,11 @@
 {/if}
 
 <style>
+	.lobby-rules {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.8rem;
+	}
 	.landing {
 		max-width: 36rem;
 		margin: 0 auto;

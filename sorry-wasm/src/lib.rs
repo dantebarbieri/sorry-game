@@ -26,38 +26,19 @@ use sorry_core::{
 // match statements.
 
 fn make_rules(name: &str) -> Result<Box<dyn Rules>, String> {
-    match name {
-        "Standard" | "" => Ok(Box::new(StandardRules::new())),
-        "PlayOut" => Ok(Box::new(StandardRules::new_play_out())),
-        other => Err(format!("unknown rules variant: {other}")),
-    }
+    make_rules_with_seats(name, None)
 }
 
 fn make_rules_with_seats(name: &str, seats: Option<&Vec<u8>>) -> Result<Box<dyn Rules>, String> {
-    let play_out = match name {
-        "Standard" | "" => false,
-        "PlayOut" => true,
-        other => return Err(format!("unknown rules variant: {other}")),
-    };
-    match seats {
-        None => Ok(Box::new(if play_out {
-            StandardRules::new_play_out()
-        } else {
-            StandardRules::new()
-        })),
-        Some(s) => Ok(Box::new(StandardRules::with_seat_sides(
-            s.clone(),
-            play_out,
-        ))),
-    }
+    Ok(Box::new(StandardRules::from_name(name, seats.cloned())?))
 }
 
 fn make_rules_factory(name: &str) -> Result<Box<dyn Fn() -> Box<dyn Rules>>, String> {
-    match name {
-        "Standard" | "" => Ok(Box::new(|| Box::new(StandardRules::new()))),
-        "PlayOut" => Ok(Box::new(|| Box::new(StandardRules::new_play_out()))),
-        other => Err(format!("unknown rules variant: {other}")),
-    }
+    make_rules(name)?;
+    let name = name.to_string();
+    Ok(Box::new(move || {
+        make_rules(&name).expect("rules name checked above")
+    }))
 }
 
 fn make_strategy(name: &str) -> Result<Box<dyn Strategy>, String> {
@@ -88,6 +69,7 @@ fn make_strategy_factory(name: &str) -> Result<Box<dyn Fn() -> Box<dyn Strategy>
     }
 }
 
+/// Base rules. Any of them can add `+Grudges<n>`; see `sorry_core::RulesName`.
 const AVAILABLE_RULES: &[&str] = &["Standard", "PlayOut"];
 const AVAILABLE_STRATEGIES: &[&str] = &[
     "Random",

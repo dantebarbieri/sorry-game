@@ -22,6 +22,7 @@
 	import InteractiveBoard from '#lib/components/play/InteractiveBoard.svelte';
 	import OnlineLobby from '#lib/components/play/OnlineLobby.svelte';
 	import OnlineReplayButton from '#lib/components/play/OnlineReplayButton.svelte';
+	import HandCards from '#lib/components/play/HandCards.svelte';
 	import ActiveTurnCard from '#lib/components/play/ActiveTurnCard.svelte';
 
 	const theme = useTheme();
@@ -41,6 +42,8 @@
 	let selectedPawn = $state<{ player: number; pawn: number } | null>(null);
 	let pendingLeg1 = $state<SplitLeg | null>(null);
 	let localNewGameRequested = $state(false);
+	/** Pass-and-play: whether the current viewer has uncovered their hand. */
+	let handShown = $state(false);
 
 	onDestroy(() => {
 		local.destroy();
@@ -84,6 +87,7 @@
 		if (an.type === 'ChooseMove' && autoPass && onlyPassIsLegal(an.legal_moves)) return;
 		if (humanEngineIdxs.includes(an.player) && an.player !== viewer) {
 			viewer = an.player;
+			handShown = false;
 			rotateCameraTo(viewer);
 			selectedPawn = null;
 			pendingLeg1 = null;
@@ -103,6 +107,7 @@
 
 	function onLocalGameStarted(v: ViewerSeat) {
 		viewer = v;
+		handShown = false;
 		rotateCameraTo(viewer);
 		selectedPawn = null;
 		pendingLeg1 = null;
@@ -117,12 +122,23 @@
 		activePreset = null;
 	}
 
+	const viewerIsUp = $derived.by(() => {
+		const an = activeController.gameState?.action_needed;
+		return an !== undefined && an.type !== 'GameOver' && an.player === viewer;
+	});
+
 	const viewerCanMove = $derived.by(() => {
 		const s = activeController.gameState;
 		if (!s || activeController.stepping || activeController.gameOver || viewer === null) return false;
 		const an = s.action_needed;
 		return an.type === 'ChooseMove' && an.player === viewer;
 	});
+
+	const handCovered = $derived(
+		mode === 'local' &&
+			!handShown &&
+			local.setup.seats.filter((s) => s.type === 'Human').length > 1
+	);
 
 	const canPass = $derived.by(() => {
 		const s = activeController.gameState;
@@ -134,7 +150,7 @@
 	const canStepBot = $derived.by(() => {
 		if (mode === 'online') return false;
 		if (local.stepping || local.gameOver || !local.gameState) return false;
-		return !viewerCanMove;
+		return local.gameState.action_needed.type !== 'GameOver' && !viewerIsUp;
 	});
 
 	async function onPassClick() {
@@ -235,14 +251,27 @@
 				bind:pendingLeg1
 				bind:selectedPawn
 			/>
-			<ActiveTurnCard
-				skin={theme.skin}
-				gameState={activeController.gameState}
-				{viewer}
-				stepping={activeController.stepping}
-				{pendingLeg1}
-				docked={boardView.mode === '2d'}
-			/>
+			<div class="side">
+				<ActiveTurnCard
+					skin={theme.skin}
+					gameState={activeController.gameState}
+					{viewer}
+					stepping={activeController.stepping}
+					{pendingLeg1}
+					docked={boardView.mode === '2d'}
+				/>
+				<HandCards
+					skin={theme.skin}
+					gameState={activeController.gameState}
+					{viewer}
+					busy={activeController.stepping}
+					covered={handCovered}
+					docked={boardView.mode === '2d'}
+					onReveal={() => (handShown = true)}
+					onChoose={(hand_index) =>
+						void activeController.commitAction({ type: 'ChooseCard', hand_index })}
+				/>
+			</div>
 		</div>
 	{/if}
 </div>
@@ -275,9 +304,20 @@
 		gap: 0.5rem;
 		min-height: min(100vw, 30rem);
 	}
+	.side {
+		display: contents;
+	}
+	.flat .side {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
 	@media (min-width: 60rem) {
 		.board-area.flat {
 			flex-direction: row-reverse;
+		}
+		.flat .side {
+			width: 14rem;
 		}
 	}
 	.tabs {

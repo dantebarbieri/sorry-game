@@ -6,11 +6,12 @@
 	import StatsTable from '#lib/components/sim/StatsTable.svelte';
 	import GameList from '#lib/components/sim/GameList.svelte';
 	import ReplayDrawer from '#lib/components/sim/ReplayDrawer.svelte';
+	import RulesPicker from '#lib/components/play/RulesPicker.svelte';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
 
 	interface StrategyDescription {
 		name: string;
-		description: string;
+		summary: string;
 		complexity: string;
 	}
 
@@ -18,11 +19,11 @@
 
 	let availableRules = $state<string[]>(['Standard', 'PlayOut']);
 	let availableStrategies = $state<StrategyDescription[]>([
-		{ name: 'Random', description: 'Picks a legal move uniformly at random.', complexity: 'Trivial' }
+		{ name: 'Random', summary: 'Picks a legal move uniformly at random.', complexity: 'Trivial' }
 	]);
 
 	let numGames = $state(200);
-	let rules = $state<'Standard' | 'PlayOut'>('Standard');
+	let rules = $state('Standard');
 	let baseSeed = $state<number>(Math.floor(Math.random() * 1_000_000_000));
 	let maxTurns = $state<number | null>(500);
 	let keepHistories = $state(true);
@@ -84,14 +85,7 @@
 				Games
 				<input type="number" min="1" max="1000000" step="1" bind:value={numGames} />
 			</label>
-			<label>
-				Rules
-				<select bind:value={rules}>
-					{#each availableRules as r (r)}
-						<option value={r}>{r}</option>
-					{/each}
-				</select>
-			</label>
+			<RulesPicker value={rules} bases={availableRules} onChange={(r) => (rules = r)} />
 			<label>
 				Seed
 				<div class="row">
@@ -124,7 +118,7 @@
 					{PLAYER_NAMES[i] ?? `P${i}`}
 					<select value={strategy} onchange={(e) => setStrategy(i, (e.currentTarget as HTMLSelectElement).value)}>
 						{#each availableStrategies as s (s.name)}
-							<option value={s.name} title={s.description}>{s.name}</option>
+							<option value={s.name} title={s.summary}>{s.name}</option>
 						{/each}
 					</select>
 				</label>
