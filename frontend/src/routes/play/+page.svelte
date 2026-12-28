@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import type { CameraCommand } from '#lib/board/BoardCanvas.svelte';
 	import type { CameraView } from '#lib/board/renderer.ts';
@@ -26,6 +27,10 @@
 	import ActiveTurnCard from '#lib/components/play/ActiveTurnCard.svelte';
 
 	const theme = useTheme();
+	const phone = new MediaQuery('max-width: 640px');
+	/** Keep the turn card and hand off the board: always in 2D, and on phones,
+	 *  where there's no spare room around the 3D board. */
+	const docked = $derived(boardView.mode === '2d' || phone.current);
 	const local = new LocalController(submitLocalGame);
 	const online = new OnlineController();
 
@@ -237,7 +242,7 @@
 			onNewGame={onNewGame}
 			{onPickView}
 		/>
-		<div class="board-area" class:flat={boardView.mode === '2d'}>
+		<div class="board-area" class:flat={docked}>
 			<InteractiveBoard
 				controller={activeController}
 				{viewer}
@@ -258,7 +263,7 @@
 					{viewer}
 					stepping={activeController.stepping}
 					{pendingLeg1}
-					docked={boardView.mode === '2d'}
+					{docked}
 				/>
 				<HandCards
 					skin={theme.skin}
@@ -266,7 +271,7 @@
 					{viewer}
 					busy={activeController.stepping}
 					covered={handCovered}
-					docked={boardView.mode === '2d'}
+					{docked}
 					onReveal={() => (handShown = true)}
 					onChoose={(hand_index) =>
 						void activeController.commitAction({ type: 'ChooseCard', hand_index })}
@@ -318,6 +323,21 @@
 		}
 		.flat .side {
 			width: 14rem;
+		}
+	}
+	@media (max-width: 640px) {
+		/* A full-width board; the page scrolls if the hand needs more room. */
+		.board-area.flat {
+			flex: none;
+		}
+		.board-area.flat :global(.canvas-wrap) {
+			flex: none;
+			height: min(100vw, 30rem);
+		}
+	}
+	@media (max-width: 900px) {
+		.play:not(:has(.board-area)) {
+			flex: 0 0 auto;
 		}
 	}
 	.tabs {

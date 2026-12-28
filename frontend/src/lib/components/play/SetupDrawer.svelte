@@ -43,6 +43,14 @@
 		}
 	});
 
+	// On small screens the panel sits below the board; bring it into view.
+	let panel = $state<HTMLElement | null>(null);
+	$effect(() => {
+		if (panel && !required && getComputedStyle(panel).position === 'static') {
+			panel.scrollIntoView({ block: 'start' });
+		}
+	});
+
 	onMount(async () => {
 		try {
 			const wasm = await loadWasm();
@@ -76,6 +84,7 @@
 {#if open}
 	<div
 		class="drawer"
+		bind:this={panel}
 		role="dialog"
 		aria-label="New game setup"
 		tabindex="-1"
@@ -178,6 +187,16 @@
 		border-left: 1px solid rgba(255, 255, 255, 0.08);
 		box-shadow: -12px 0 32px rgba(0, 0, 0, 0.4);
 		outline: none;
+	}
+	/* On phones and tablets the panel is part of the page, so it can't cover
+	 * the header or the Local/Online tabs. */
+	@media (max-width: 900px) {
+		.drawer {
+			position: static;
+			width: 100%;
+			border-left: 0;
+			box-shadow: none;
+		}
 	}
 	:global(.app[data-skin='light']) .drawer {
 		background: #faf4e0;

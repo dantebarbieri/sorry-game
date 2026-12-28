@@ -50,7 +50,7 @@
 </script>
 
 {#if controller.gameState === null}
-	<div class="pre-game">
+	<div class="pre-game" class:setup-open={setupOpen}>
 		<p>Configure the game to begin.</p>
 		<button class="primary" onclick={() => (setupOpen = true)}>Configure</button>
 	</div>
@@ -74,6 +74,11 @@
 		gap: 1rem;
 		padding: 4rem 1rem;
 		opacity: 0.9;
+	}
+	@media (max-width: 900px) {
+		.pre-game.setup-open {
+			display: none;
+		}
 	}
 	.pre-game .primary {
 		background: rgba(246, 196, 84, 0.25);

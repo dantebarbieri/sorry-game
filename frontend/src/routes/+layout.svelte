@@ -168,16 +168,30 @@
 		flex: 1;
 	}
 
-	@media (max-width: 640px) {
-		/* The wrapped header is tall on phones; let it scroll away. */
+	/* The header can wrap here and get tall; let it scroll away. */
+	@media (max-width: 900px) {
 		.nav {
 			position: static;
+		}
+	}
+	@media (max-width: 640px) {
+		.nav {
+			gap: 0.5rem;
 			padding: 0.5rem 0.75rem;
+		}
+		.brand {
+			flex: 1;
+		}
+		/* Links get their own row, below the name and switches. */
+		.nav nav {
+			order: 1;
+			flex-basis: 100%;
 		}
 		.nav nav a {
 			padding: 0.3rem 0.5rem;
 		}
 		.nav :global(.account-header) {
+			order: 2;
 			flex-basis: 100%;
 		}
 	}

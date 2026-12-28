@@ -133,6 +133,10 @@
 	.stuck .value {
 		opacity: 0.45;
 	}
+	.sorry.stuck .value {
+		font-size: 0.85rem;
+		transform: translateY(-0.35rem) rotate(-45deg);
+	}
 	.note {
 		position: absolute;
 		bottom: 0.15rem;

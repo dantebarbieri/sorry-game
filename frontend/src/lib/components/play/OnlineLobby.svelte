@@ -851,6 +851,29 @@
 	.slot.you {
 		outline: 1px solid rgba(246, 196, 84, 0.5);
 	}
+	@media (max-width: 40rem) {
+		.lobby {
+			width: 100%;
+			min-width: 0;
+		}
+		.slot {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 0.5rem 0.75rem;
+		}
+		.slot .name {
+			flex: 1;
+			min-width: 0;
+			overflow-wrap: anywhere;
+		}
+		/* Seat controls take a second row. */
+		.slot .take,
+		.slot .type-picker {
+			flex: 1 1 8rem;
+			min-width: 0;
+			padding: 0.35rem 0.5rem;
+		}
+	}
 	.dot {
 		width: 12px;
 		height: 12px;

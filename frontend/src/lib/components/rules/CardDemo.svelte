@@ -179,7 +179,9 @@
 	}
 	.board-wrap {
 		position: relative;
-		height: 22rem;
+		aspect-ratio: 1;
+		width: 100%;
+		max-height: 22rem;
 		background: rgba(0, 0, 0, 0.25);
 		border-radius: 6px;
 		overflow: hidden;
@@ -205,7 +207,7 @@
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
-		flex: 1;
+		flex: 1 1 12rem;
 		min-width: 0;
 	}
 	.counter {
@@ -213,6 +215,7 @@
 		font-size: 0.85rem;
 		opacity: 0.65;
 		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 	.label {
 		font-size: 0.9rem;
