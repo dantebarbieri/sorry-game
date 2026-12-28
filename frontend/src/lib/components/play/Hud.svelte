@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { cardLabel } from '#lib/board/cards.ts';
 	import type { BoardSkin } from '#lib/board/skins.ts';
-	import type { GameStateView } from '#lib/board/state.ts';
+	import { isGameOver, type GameStateView } from '#lib/board/state.ts';
 	import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
 	import { PLAYER_NAMES, PLACEMENT_ORDINAL, type ViewerSeat } from '#lib/play/types.ts';
 	import type { SplitLeg } from '#lib/board/actions.ts';
@@ -33,7 +33,7 @@
 	const turnLabel = $derived.by(() => {
 		const s = gameState;
 		if (!s) return '';
-		if (s.winners.length > 0) {
+		if (isGameOver(s) && s.winners.length > 0) {
 			const side = sideOf(s.winners[0]);
 			return `Game over — ${PLAYER_NAMES[side] ?? `P${side}`} wins`;
 		}
@@ -74,8 +74,7 @@
 		!!gameState &&
 			viewer !== null &&
 			gameState.current_player === viewer &&
-			gameState.winners.length === 0 &&
-			!gameState.truncated
+			!isGameOver(gameState)
 	);
 </script>
 
@@ -94,13 +93,13 @@
 		{/if}
 		{#if pendingLeg1}
 			<span class="split-status">
-				Split 7: leg 1 = pawn {pendingLeg1.pawn} → {pendingLeg1.to} ({pendingLeg1.steps} steps). Pick a different pawn + destination for leg 2.
+				Split 7: {pendingLeg1.steps} for the first pawn. Now pick another pawn to move {7 - pendingLeg1.steps}.
 			</span>
 		{/if}
 	</div>
 
 	<div class="rhs">
-		{#if gameState && !gameState.winners.length && !gameState.truncated}
+		{#if gameState && !isGameOver(gameState)}
 			<div class="seat-strip" aria-label="Seats">
 				{#each Array(gameState.num_players) as _, p (p)}
 					<span
@@ -115,7 +114,7 @@
 		{#if gameState && gameState.winners.length > 0}
 			<div class="placements" role="status">
 				{#each gameState.winners as player, i (player)}
-					<span class="place" style:color={skin.palette.players[sideOf(player)]}>
+					<span class="place" style:border-color={skin.palette.players[sideOf(player)]}>
 						{PLACEMENT_ORDINAL[i] ?? `${i + 1}th`}
 						{PLAYER_NAMES[sideOf(player)] ?? `P${sideOf(player)}`}
 					</span>
@@ -149,11 +148,12 @@
 		gap: 0.75rem;
 		align-items: baseline;
 		flex-wrap: wrap;
-		flex: 1;
+		flex: 1 1 12rem;
 		min-width: 0;
 	}
 	.rhs {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.5rem;
 		align-items: center;
 	}
@@ -180,7 +180,9 @@
 	.split-status {
 		font-size: 0.85rem;
 		color: #f2db88;
-		font-family: ui-monospace, SFMono-Regular, monospace;
+	}
+	:global(.app[data-skin='light']) .split-status {
+		color: #6b4e00;
 	}
 	.seat-strip {
 		display: flex;
@@ -217,14 +219,15 @@
 	}
 	.placements {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.5rem;
 		font-size: 0.85rem;
 		font-weight: 600;
 	}
 	.place {
 		padding: 0.15rem 0.4rem;
-		border-radius: 3px;
-		background: rgba(0, 0, 0, 0.35);
+		border: 2px solid;
+		border-radius: 5px;
 	}
 	.visually-hidden {
 		position: absolute;

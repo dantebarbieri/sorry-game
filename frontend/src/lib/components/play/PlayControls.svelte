@@ -106,6 +106,7 @@
 	}
 	.group {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.3rem;
 		padding: 0.15rem;
 		border-radius: 6px;
@@ -119,6 +120,7 @@
 		color: inherit;
 		border: 0;
 		padding: 0.3rem 0.75rem;
+		white-space: nowrap;
 		cursor: pointer;
 		border-radius: 4px;
 		font: inherit;

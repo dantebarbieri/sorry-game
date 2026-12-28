@@ -124,6 +124,7 @@
 		font-size: 0.85rem;
 		display: flex;
 		justify-content: space-between;
+		gap: 0.75rem;
 	}
 	:global(.app[data-skin='light']) .stats tfoot td,
 	:global(.app[data-skin='light']) .stats tbody tr + tr td {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { cardLabel } from '#lib/board/cards.ts';
 	import type { BoardSkin } from '#lib/board/skins.ts';
-	import type { GameStateView } from '#lib/board/state.ts';
+	import { isGameOver, type GameStateView } from '#lib/board/state.ts';
 	import { PLAYER_NAMES, type ViewerSeat } from '#lib/play/types.ts';
 
 	interface Props {
@@ -30,7 +30,7 @@
 
 	const side = $derived(viewer === null ? 0 : (gameState?.seat_sides?.[viewer] ?? viewer));
 	const over = $derived(
-		gameState?.action_needed.type === 'GameOver' ||
+		(!!gameState && isGameOver(gameState)) ||
 			(viewer !== null && !!gameState?.winners.includes(viewer))
 	);
 	const hand = $derived(viewer === null || over ? [] : (gameState?.hands?.[viewer] ?? []));
@@ -132,6 +132,10 @@
 	}
 	.stuck .value {
 		opacity: 0.45;
+	}
+	.sorry.stuck .value {
+		font-size: 0.85rem;
+		transform: translateY(-0.35rem) rotate(-45deg);
 	}
 	.note {
 		position: absolute;

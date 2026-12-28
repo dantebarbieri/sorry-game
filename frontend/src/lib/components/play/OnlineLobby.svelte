@@ -541,36 +541,20 @@
 							Take this color
 						</button>
 					{/if}
-					{#if isHost && !queued && phase === 'lobby' && player.slot !== mySeat}
+					{#if isHost && !queued && phase === 'lobby' && player.player_type.kind !== 'Human'}
 						<select
 							class="type-picker"
+							aria-label="{PLAYER_NAMES[player.slot]} seat"
 							value={player.player_type.kind === 'Bot' ? `Bot:${player.player_type.strategy}` : player.player_type.kind}
-							onchange={(e) => {
-								const val = (e.currentTarget as HTMLSelectElement).value;
-								if (val === 'Human') {
-									controller.configureSlot(player.slot, JSON.stringify({ kind: 'Human' }));
-								} else if (val === 'Empty') {
-									controller.configureSlot(player.slot, JSON.stringify({ kind: 'Empty' }));
-								} else if (val.startsWith('Bot:')) {
-									const strat = val.slice('Bot:'.length);
-									controller.configureSlot(
-										player.slot,
-										JSON.stringify({ kind: 'Bot', strategy: strat })
-									);
-								}
-							}}
+							onchange={(e) => controller.configureSlot(player.slot, e.currentTarget.value)}
 						>
-							<option value="Human">Human (open seat)</option>
-							<option value="Empty">Empty</option>
+							<option value="Empty">Open seat</option>
 							{#each lobby.available_strategies as s (s)}
 								<option value={'Bot:' + s}>Bot · {s}</option>
 							{/each}
 						</select>
-						{#if player.player_type.kind === 'Human'}
-							<button onclick={() => controller.kickPlayer(player.slot)} class="kick">
-								Kick
-							</button>
-						{/if}
+					{:else if isHost && !queued && phase === 'lobby' && player.slot !== mySeat}
+						<button onclick={() => controller.kickPlayer(player.slot)} class="kick">Kick</button>
 					{/if}
 				</div>
 			{/each}
@@ -850,6 +834,29 @@
 	}
 	.slot.you {
 		outline: 1px solid rgba(246, 196, 84, 0.5);
+	}
+	@media (max-width: 40rem) {
+		.lobby {
+			width: 100%;
+			min-width: 0;
+		}
+		.slot {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 0.5rem 0.75rem;
+		}
+		.slot .name {
+			flex: 1;
+			min-width: 0;
+			overflow-wrap: anywhere;
+		}
+		/* Seat controls take a second row. */
+		.slot .take,
+		.slot .type-picker {
+			flex: 1 1 8rem;
+			min-width: 0;
+			padding: 0.35rem 0.5rem;
+		}
 	}
 	.dot {
 		width: 12px;

@@ -28,7 +28,6 @@
 	const shown = $derived.by(() => {
 		const s = gameState;
 		if (!s) return null;
-		if (s.winners.length > 0 || s.truncated) return null;
 		const an = s.action_needed;
 		const side = sideOf(s.current_player);
 		const playerName = PLAYER_NAMES[side] ?? `P${side}`;

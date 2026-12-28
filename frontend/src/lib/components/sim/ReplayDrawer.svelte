@@ -268,4 +268,25 @@
 		min-width: 4.5rem;
 		text-align: right;
 	}
+	@media (max-width: 640px) {
+		.drawer {
+			top: 1rem;
+			max-height: calc(100dvh - 2rem);
+			padding: 0.75rem;
+		}
+		.board-wrap {
+			height: auto;
+			aspect-ratio: 1;
+		}
+		.controls {
+			flex-wrap: wrap;
+		}
+		.controls input[type='range'] {
+			order: 1;
+			flex-basis: 100%;
+		}
+		.progress {
+			margin-left: auto;
+		}
+	}
 </style>

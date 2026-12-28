@@ -214,7 +214,8 @@
 	}
 	@media (max-width: 48rem) {
 		.rules {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
+			padding: 1.25rem 1rem;
 		}
 	}
 	.toc {
@@ -256,6 +257,21 @@
 		font-size: 0.78rem;
 		opacity: 0.6;
 		margin-top: 1rem;
+	}
+	@media (hover: none) {
+		.kbd-hint {
+			display: none;
+		}
+	}
+	/* One column: the contents sit above the text instead of beside it. */
+	@media (max-width: 48rem) {
+		.toc {
+			position: static;
+		}
+		.toc ul {
+			flex-direction: row;
+			flex-wrap: wrap;
+		}
 	}
 	kbd {
 		font-family: ui-monospace, monospace;

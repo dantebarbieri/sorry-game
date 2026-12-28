@@ -1,5 +1,5 @@
 import type { BoardGeometry } from '#lib/board/geometry.ts';
-import type { GameStateView } from '#lib/board/state.ts';
+import { isGameOver, type GameStateView } from '#lib/board/state.ts';
 import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
 import { findLastPlay, type GameHistory, type PlayerAction } from '#lib/board/actions.ts';
 import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
@@ -57,9 +57,7 @@ export class LocalController implements PlayController {
 		return this.#setup;
 	}
 	get gameOver() {
-		const s = this.#gameState;
-		if (!s) return false;
-		return s.winners.length > 0 || s.truncated;
+		return this.#gameState !== null && isGameOver(this.#gameState);
 	}
 
 	async newGame(setup: PlaySetup = this.#setup) {
@@ -166,6 +164,11 @@ export class LocalController implements PlayController {
 		} finally {
 			this.#stepping = false;
 		}
+	}
+
+	isLocalHuman(player: number) {
+		const side = activeSeatSides(this.#setup)[player];
+		return side !== undefined && this.#setup.seats[side].type === 'Human';
 	}
 
 	async stepBot() {

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { page } from '$app/state';
 	import type { CameraCommand } from '#lib/board/BoardCanvas.svelte';
 	import type { CameraView } from '#lib/board/renderer.ts';
+	import { isGameOver } from '#lib/board/state.ts';
 	import { boardView } from '#lib/board/view-mode.svelte.ts';
 	import { onlyPassIsLegal, passIsLegal } from '#lib/board/selection.ts';
 	import type { ActionNeeded, SplitLeg } from '#lib/board/actions.ts';
@@ -26,6 +28,10 @@
 	import ActiveTurnCard from '#lib/components/play/ActiveTurnCard.svelte';
 
 	const theme = useTheme();
+	const phone = new MediaQuery('(max-width: 640px), (max-height: 500px)');
+	/** Keep the turn card and hand off the board: always in 2D, and on phones,
+	 *  where there's no spare room around the 3D board. */
+	const docked = $derived(boardView.mode === '2d' || phone.current);
 	const local = new LocalController(submitLocalGame);
 	const online = new OnlineController();
 
@@ -76,7 +82,7 @@
 		if (mode !== 'local') return;
 		const s = local.gameState;
 		const setup = local.setup;
-		if (!s || s.winners.length > 0 || s.truncated) return;
+		if (!s || isGameOver(s)) return;
 		const sides = activeSeatSides(setup);
 		const humanEngineIdxs = sides
 			.map((side, engineIdx) => (setup.seats[side].type === 'Human' ? engineIdx : -1))
@@ -237,7 +243,7 @@
 			onNewGame={onNewGame}
 			{onPickView}
 		/>
-		<div class="board-area" class:flat={boardView.mode === '2d'}>
+		<div class="board-area" class:flat={docked}>
 			<InteractiveBoard
 				controller={activeController}
 				{viewer}
@@ -258,7 +264,7 @@
 					{viewer}
 					stepping={activeController.stepping}
 					{pendingLeg1}
-					docked={boardView.mode === '2d'}
+					{docked}
 				/>
 				<HandCards
 					skin={theme.skin}
@@ -266,7 +272,7 @@
 					{viewer}
 					busy={activeController.stepping}
 					covered={handCovered}
-					docked={boardView.mode === '2d'}
+					{docked}
 					onReveal={() => (handShown = true)}
 					onChoose={(hand_index) =>
 						void activeController.commitAction({ type: 'ChooseCard', hand_index })}
@@ -318,6 +324,35 @@
 		}
 		.flat .side {
 			width: 14rem;
+		}
+	}
+	/* A phone on its side: a full-height board with the hand beside it. */
+	@media (min-width: 641px) and (max-height: 500px) {
+		.board-area.flat {
+			flex: none;
+			flex-direction: row-reverse;
+			height: 100vh;
+			height: 100dvh;
+			min-height: 0;
+		}
+		.flat .side {
+			width: 14rem;
+			overflow-y: auto;
+		}
+	}
+	@media (max-width: 640px) {
+		/* A full-width board; the page scrolls if the hand needs more room. */
+		.board-area.flat {
+			flex: none;
+		}
+		.board-area.flat :global(.canvas-wrap) {
+			flex: none;
+			height: min(100vw, 30rem);
+		}
+	}
+	@media (max-width: 900px) {
+		.play:not(:has(.board-area)) {
+			flex: 0 0 auto;
 		}
 	}
 	.tabs {
