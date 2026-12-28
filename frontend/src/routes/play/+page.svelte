@@ -156,7 +156,7 @@
 	}
 
 	const showBoard = $derived.by(() => {
-		if (mode === 'online') return !!(online.lobby && online.lobby.phase !== 'lobby');
+		if (mode === 'online') return online.gameState !== null && online.lobby?.phase !== 'lobby';
 		return local.gameState !== null;
 	});
 </script>

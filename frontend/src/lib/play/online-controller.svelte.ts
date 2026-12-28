@@ -168,6 +168,10 @@ export class OnlineController implements PlayController {
 			case 'TimeoutAction':
 				this.#resender.settled();
 				this.#gameState = playerViewToGameState(msg.state);
+				// The server doesn't resend the lobby when a game starts.
+				if (this.#lobby?.phase === 'lobby') {
+					this.#lobby = { ...this.#lobby, phase: 'in_game' };
+				}
 				break;
 			case 'Paused':
 				this.#resender.paused(msg.retry_after_ms);
