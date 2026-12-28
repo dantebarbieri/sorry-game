@@ -62,20 +62,14 @@
 	let activeDestIdx = $state<number | null>(null);
 	let lastStep = $derived(controller.lastStep);
 
-	// Whenever a play finalizes (new `lastStep`), clear any in-flight
-	// selection. Without this, state from the previous turn — especially
-	// a `pendingLeg1` from a Split-7 — bleeds into the next turn and makes
-	// the UI appear locked. The probe used to do this inside its
-	// `refreshAfterAction`; the controller split means we do it here.
-	let lastSeenStepNonce = $state<number | null>(null);
+	// Every action brings a new state, so clear any in-flight selection.
+	// Without this a `pendingLeg1` from a Split-7 bleeds into the next turn
+	// and locks the board. `lastStep` can't drive it: online play has none.
 	$effect(() => {
-		const n = lastStep?.nonce ?? null;
-		if (n !== lastSeenStepNonce) {
-			lastSeenStepNonce = n;
-			selectedPawn = null;
-			pendingLeg1 = null;
-			activeDestIdx = null;
-		}
+		void controller.gameState;
+		selectedPawn = null;
+		pendingLeg1 = null;
+		activeDestIdx = null;
 	});
 
 	const gameOver = $derived(controller.gameOver);
