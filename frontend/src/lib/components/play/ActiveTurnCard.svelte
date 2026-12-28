@@ -11,9 +11,11 @@
 		viewer: ViewerSeat;
 		stepping: boolean;
 		pendingLeg1: SplitLeg | null;
+		/** Take up space beside the board instead of floating over it. */
+		docked?: boolean;
 	}
 
-	const { skin, gameState, viewer, stepping, pendingLeg1 }: Props = $props();
+	const { skin, gameState, viewer, stepping, pendingLeg1, docked = false }: Props = $props();
 
 	function sideOf(p: number): number {
 		return gameState?.seat_sides?.[p] ?? p;
@@ -67,6 +69,7 @@
 {#if shown}
 	<div
 		class="active-card"
+		class:docked
 		style:--accent={shown.playerColor}
 		aria-live="polite"
 		aria-atomic="true"
@@ -114,6 +117,13 @@
 		box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 		backdrop-filter: blur(6px);
 		color: #f6f1de;
+	}
+	.active-card.docked {
+		position: static;
+		align-self: flex-start;
+		margin: 0.65rem 0.75rem 0;
+		box-shadow: none;
+		backdrop-filter: none;
 	}
 	:global(.app[data-skin='light']) .active-card {
 		background: rgba(255, 255, 255, 0.75);

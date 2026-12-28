@@ -1,9 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import BoardCanvas, {
-		type CameraCommand,
-		type StepCommand
-	} from '#lib/board/BoardCanvas.svelte';
+	import type { CameraCommand, StepCommand } from '#lib/board/BoardCanvas.svelte';
+	import BoardView from '#lib/board/BoardView.svelte';
 	import type { BoardGeometry } from '#lib/board/geometry.ts';
 	import type { GameStateView } from '#lib/board/state.ts';
 	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
@@ -119,7 +117,7 @@
 		{:else if !geometry || !currentState}
 			<p class="msg">Loading…</p>
 		{:else}
-			<BoardCanvas
+			<BoardView
 				{geometry}
 				skin={theme.skin}
 				gameState={currentState}

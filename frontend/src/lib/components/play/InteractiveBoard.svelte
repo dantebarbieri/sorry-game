@@ -1,9 +1,10 @@
 <script lang="ts">
-	import BoardCanvas, {
-		type CameraCommand,
-		type HighlightState,
-		type StepCommand
+	import type {
+		CameraCommand,
+		HighlightState,
+		StepCommand
 	} from '#lib/board/BoardCanvas.svelte';
+	import BoardView from '#lib/board/BoardView.svelte';
 	import type { BoardGeometry, SpaceId } from '#lib/board/geometry.ts';
 	import type { BoardSkin } from '#lib/board/skins.ts';
 	import type { GameStateView } from '#lib/board/state.ts';
@@ -120,6 +121,12 @@
 		return raw;
 	});
 
+	const movablePawns = $derived.by(() => {
+		const an = controller.gameState?.action_needed;
+		if (!viewerCanMove || an?.type !== 'ChooseMove') return [];
+		return pickablePawns(an.player, an.legal_moves).filter((p) => p.pawn !== pendingLeg1?.pawn);
+	});
+
 	const highlights = $derived.by<HighlightState>(() => ({
 		destinations: legalDestinations,
 		activeDestination:
@@ -130,7 +137,8 @@
 		lockedPawn:
 			pendingLeg1 && viewer !== null ? { player: viewer, pawn: pendingLeg1.pawn } : null,
 		lockedDestination: pendingLeg1 ? pendingLeg1.to : null,
-		currentPlayer: controller.gameState?.current_player ?? 0
+		currentPlayer: controller.gameState?.current_player ?? 0,
+		movablePawns
 	}));
 
 	function sideOf(gs: GameStateView, player: number): number {
@@ -419,7 +427,7 @@
 	{:else if !controller.geometry || !controller.gameState}
 		<p class="msg">Loading board…</p>
 	{:else}
-		<BoardCanvas
+		<BoardView
 			geometry={controller.geometry}
 			{skin}
 			gameState={controller.gameState}

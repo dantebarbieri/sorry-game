@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { CameraView } from '#lib/board/renderer.ts';
+	import { boardView } from '#lib/board/view-mode.svelte.ts';
 
 	interface Props {
 		canPass: boolean;
@@ -43,11 +44,13 @@
 </script>
 
 <div class="controls" role="toolbar" aria-label="Game controls">
-	<div class="group" aria-label="Camera">
-		<button onclick={() => onPickView('edge')} class:active={activePreset === 'edge'}>Edge</button>
-		<button onclick={() => onPickView('corner')} class:active={activePreset === 'corner'}>Corner</button>
-		<button onclick={() => onPickView('top')} class:active={activePreset === 'top'}>Top-down</button>
-	</div>
+	{#if boardView.mode === '3d'}
+		<div class="group" aria-label="Camera">
+			<button onclick={() => onPickView('edge')} class:active={activePreset === 'edge'}>Edge</button>
+			<button onclick={() => onPickView('corner')} class:active={activePreset === 'corner'}>Corner</button>
+			<button onclick={() => onPickView('top')} class:active={activePreset === 'top'}>Top-down</button>
+		</div>
+	{/if}
 	<div class="group" aria-label="Game">
 		{#if canCancelSplit}
 			<button onclick={onCancelSplit} disabled={stepping}>Cancel split</button>

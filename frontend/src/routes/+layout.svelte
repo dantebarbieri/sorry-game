@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
+	import { boardView, type BoardViewMode } from '#lib/board/view-mode.svelte.ts';
 	import AccountHeader from '#lib/components/AccountHeader.svelte';
 	import { accounts } from '#lib/play/accounts.svelte.ts';
 	import { installLocalHistory, watchAccount } from '#lib/play/local-history.svelte.ts';
@@ -40,6 +41,11 @@
 		{ mode: 'auto', label: 'Auto' }
 	];
 
+	const boardOptions: { mode: BoardViewMode; label: string; title: string }[] = [
+		{ mode: '2d', label: '2D', title: 'Flat board, easiest to read' },
+		{ mode: '3d', label: '3D', title: '3D board with a movable camera; needs a fast device' }
+	];
+
 	function isActive(href: string, pathname: string): boolean {
 		if (href === '/') return pathname === '/';
 		return pathname === href || pathname.startsWith(href + '/');
@@ -64,6 +70,19 @@
 				</a>
 			{/each}
 		</nav>
+		<div class="skin-segmented" role="group" aria-label="Board view">
+			{#each boardOptions as opt (opt.mode)}
+				<button
+					type="button"
+					class="skin-option"
+					aria-pressed={boardView.mode === opt.mode}
+					onclick={() => boardView.setMode(opt.mode)}
+					title={opt.title}
+				>
+					{opt.label}
+				</button>
+			{/each}
+		</div>
 		<div class="skin-segmented" role="group" aria-label="Theme">
 			{#each themeOptions as opt (opt.mode)}
 				<button
