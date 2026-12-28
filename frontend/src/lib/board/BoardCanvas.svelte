@@ -21,6 +21,8 @@
 		 *  Split-7 locked first-leg target. */
 		lockedDestination?: SpaceId | null;
 		currentPlayer?: number;
+		/** Pawns the viewer can move now. Only the 2D board marks these. */
+		movablePawns?: { player: number; pawn: number }[];
 	}
 
 	export interface CameraCommand {
@@ -71,6 +73,8 @@
 		onPick?: (hit: PickHit | null) => void;
 		/** Fires on pointer-move; `null` = hovering over nothing pickable. */
 		onHover?: (hit: PickHit | null) => void;
+		/** WebGL couldn't start; the caller should show the 2D board. */
+		onUnavailable?: () => void;
 	}
 	let {
 		geometry,
@@ -84,7 +88,8 @@
 		onStepStart,
 		onStepEnd,
 		onPick,
-		onHover
+		onHover,
+		onUnavailable
 	}: Props = $props();
 
 	let canvas: HTMLCanvasElement | undefined = $state();
@@ -98,7 +103,14 @@
 
 	onMount(() => {
 		if (!canvas) return;
-		const r = new BoardRenderer(canvas, geometry, skin);
+		let r: BoardRenderer;
+		try {
+			r = new BoardRenderer(canvas, geometry, skin);
+		} catch (e) {
+			console.warn('[BoardCanvas] 3D board unavailable:', e);
+			onUnavailable?.();
+			return;
+		}
 		renderer = r;
 		const mm = window.matchMedia('(prefers-reduced-motion: reduce)');
 		reducedMotion = mm.matches;

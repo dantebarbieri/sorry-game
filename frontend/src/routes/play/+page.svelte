@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import type { CameraCommand } from '#lib/board/BoardCanvas.svelte';
 	import type { CameraView } from '#lib/board/renderer.ts';
+	import { boardView } from '#lib/board/view-mode.svelte.ts';
 	import { onlyPassIsLegal, passIsLegal } from '#lib/board/selection.ts';
 	import type { ActionNeeded, SplitLeg } from '#lib/board/actions.ts';
 	import { LocalController } from '#lib/play/local-controller.svelte.ts';
@@ -220,7 +221,7 @@
 			onNewGame={onNewGame}
 			{onPickView}
 		/>
-		<div class="board-area">
+		<div class="board-area" class:flat={boardView.mode === '2d'}>
 			<InteractiveBoard
 				controller={activeController}
 				{viewer}
@@ -240,6 +241,7 @@
 				{viewer}
 				stepping={activeController.stepping}
 				{pendingLeg1}
+				docked={boardView.mode === '2d'}
 			/>
 		</div>
 	{/if}
@@ -266,6 +268,17 @@
 		display: flex;
 		flex: 1 1 0;
 		min-height: 0;
+	}
+	/* The turn card docks above the board, or beside it when there's room. */
+	.board-area.flat {
+		flex-direction: column-reverse;
+		gap: 0.5rem;
+		min-height: min(100vw, 30rem);
+	}
+	@media (min-width: 60rem) {
+		.board-area.flat {
+			flex-direction: row-reverse;
+		}
 	}
 	.tabs {
 		display: flex;

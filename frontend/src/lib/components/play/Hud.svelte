@@ -71,7 +71,11 @@
 	});
 
 	const isYourTurn = $derived(
-		!!gameState && viewer !== null && gameState.current_player === viewer
+		!!gameState &&
+			viewer !== null &&
+			gameState.current_player === viewer &&
+			gameState.winners.length === 0 &&
+			!gameState.truncated
 	);
 </script>
 

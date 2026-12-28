@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import BoardCanvas, { type StepCommand } from '#lib/board/BoardCanvas.svelte';
+	import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
+	import BoardView from '#lib/board/BoardView.svelte';
 	import type { BoardGeometry } from '#lib/board/geometry.ts';
 	import type { GameHistory } from '#lib/board/actions.ts';
 	import { HistoryCursor, type PlayBeat } from '#lib/board/history-cursor.ts';
@@ -127,7 +128,7 @@
 		{:else if !geometry || !viewState || !cursor}
 			<p class="msg">Loading replay…</p>
 		{:else}
-			<BoardCanvas
+			<BoardView
 				{geometry}
 				skin={theme.skin}
 				gameState={viewState}
