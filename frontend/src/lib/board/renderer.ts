@@ -115,7 +115,9 @@ export class BoardRenderer {
 			geometry,
 			scale: BOARD_SCALE,
 			pawnY: PAWN_Y,
-			getMesh: (player, pawn) => this.pawnMeshes[player]?.[pawn] ?? null
+			getMesh: (player, pawn) => this.pawnMeshes[player]?.[pawn] ?? null,
+			sideOf: (player) =>
+				this.previousState ? this.sideFor(this.previousState, player) : player
 		});
 		this.activeCard = new ActiveCardAnim(this.scene, skin);
 

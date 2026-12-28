@@ -56,6 +56,24 @@ function play(mvTo: SpaceId, pawn: number, card = 'One'): PlayRecord {
 	};
 }
 
+describe('skipped colors', () => {
+	it('places and finishes a player on their own board side', () => {
+		const g = stubGeometry(4);
+		const history = historyShell({
+			num_players: 2,
+			turns: [
+				{ player: 1, actions: [0, 1, 2, 3].map((pawn) => play(g.players[2].home, pawn)) }
+			]
+		});
+		expect(initialReplayState(history, g, [0, 2]).pawn_positions[1][0]).toBe(
+			g.players[2].start_area
+		);
+		let state = initialReplayState(history, g, [0, 2]);
+		for (const a of history.turns[0].actions) state = applyHistoryAction(state, 1, a, g);
+		expect(state.winners).toEqual([1]);
+	});
+});
+
 describe('initialReplayState', () => {
 	it('seeds every pawn at its start area', () => {
 		const g = stubGeometry(4);

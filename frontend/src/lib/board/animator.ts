@@ -21,6 +21,8 @@ interface AnimatorConfig {
 	scale: number;
 	pawnY: number;
 	getMesh: (player: PlayerId, pawn: number) => THREE.Mesh | null;
+	/** Board side (color) of an engine player; geometry is indexed by side. */
+	sideOf: (player: PlayerId) => number;
 }
 
 /**
@@ -111,7 +113,7 @@ export class Animator {
 					break;
 				}
 				const dir = mv.type === 'Advance' ? 'forward' : 'backward';
-				const path = hopPath(this.cfg.geometry, player, from, mv.to, dir);
+				const path = hopPath(this.cfg.geometry, this.cfg.sideOf(player), from, mv.to, dir);
 				if (path && path.length > 1) {
 					await this.hopAlong(mesh, path.slice(1), isStale);
 				} else {
@@ -125,13 +127,13 @@ export class Animator {
 				const mesh = this.cfg.getMesh(player, mv.pawn);
 				if (!mesh) break;
 				const startExit = this.cfg.geometry.players.find(
-					(p) => p.player === player
+					(p) => p.player === this.cfg.sideOf(player)
 				)?.start_exit;
 				if (startExit == null) break;
 				await this.hopToWorld(mesh, this.worldPos(startExit));
 				if (isStale()) break;
 				if (mv.to !== startExit) {
-					const path = hopPath(this.cfg.geometry, player, startExit, mv.to, 'forward');
+					const path = hopPath(this.cfg.geometry, this.cfg.sideOf(player), startExit, mv.to, 'forward');
 					if (path && path.length > 1) await this.hopAlong(mesh, path.slice(1), isStale);
 				}
 				break;
@@ -165,7 +167,7 @@ export class Animator {
 				if (m1) {
 					const from1 = prev[player]?.[mv.first.pawn];
 					if (from1 != null) {
-						const path1 = hopPath(this.cfg.geometry, player, from1, mv.first.to, 'forward');
+						const path1 = hopPath(this.cfg.geometry, this.cfg.sideOf(player), from1, mv.first.to, 'forward');
 						if (path1 && path1.length > 1)
 							await this.hopAlong(m1, path1.slice(1), isStale);
 					}
@@ -175,7 +177,7 @@ export class Animator {
 				if (m2) {
 					const from2 = prev[player]?.[mv.second.pawn];
 					if (from2 != null) {
-						const path2 = hopPath(this.cfg.geometry, player, from2, mv.second.to, 'forward');
+						const path2 = hopPath(this.cfg.geometry, this.cfg.sideOf(player), from2, mv.second.to, 'forward');
 						if (path2 && path2.length > 1)
 							await this.hopAlong(m2, path2.slice(1), isStale);
 					}
@@ -285,7 +287,8 @@ export class Animator {
 	}
 
 	private startArea(player: PlayerId): SpaceId | undefined {
-		return this.cfg.geometry.players.find((p) => p.player === player)?.start_area;
+		return this.cfg.geometry.players.find((p) => p.player === this.cfg.sideOf(player))
+			?.start_area;
 	}
 }
 

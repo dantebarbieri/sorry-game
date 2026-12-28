@@ -634,7 +634,7 @@ impl Rules for StandardRules {
     }
 
     fn is_winner(&self, board: &BoardState, player: PlayerId) -> bool {
-        let home = home_id(player);
+        let home = self.home(player);
         board.pawns_of(player).iter().all(|s| *s == home)
     }
 
@@ -672,6 +672,20 @@ impl Rules for StandardRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn winner_is_judged_by_board_side_when_colors_are_skipped() {
+        let r = StandardRules::with_seat_sides(vec![0, 2], false);
+        let p = PlayerId(1);
+        let starts = [r.start_area(PlayerId(0)), r.start_area(p)];
+        let mut board = BoardState::fresh(2, 4, &starts);
+        assert!(!r.is_winner(&board, p));
+        for pawn in 0..4 {
+            board.set_position(p, crate::board::PawnId(pawn), r.home(p));
+        }
+        assert!(r.is_winner(&board, p));
+        assert_eq!(r.resolve_winners(&board, 2), vec![p]);
+    }
 
     #[test]
     fn space_count_is_88() {

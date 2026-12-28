@@ -28,7 +28,8 @@ function playerViewToGameState(pv: PlayerView): GameStateView {
 		winners: pv.winners,
 		truncated: pv.truncated,
 		current_turn: null,
-		action_needed: pv.action_needed
+		action_needed: pv.action_needed,
+		seat_sides: pv.seat_sides
 	};
 }
 

@@ -1,4 +1,4 @@
-use sorry_core::{Game, PlayerId, RandomStrategy, Rules, StandardRules, Strategy};
+use sorry_core::{Game, GreedyStrategy, PlayerId, RandomStrategy, Rules, StandardRules, Strategy};
 
 fn random_strategies(n: usize) -> Vec<Box<dyn Strategy>> {
     (0..n)
@@ -131,4 +131,24 @@ fn standard_variant_stops_at_first_finisher() {
         "Standard rules should end at the first finisher, got {:?}",
         history.winners
     );
+}
+
+/// Every pair of colors must be able to finish, and either seat can win.
+#[test]
+fn either_seat_can_win_when_colors_are_skipped() {
+    for sides in [[0u8, 2], [1, 3], [3, 1]] {
+        let mut wins = [0usize; 2];
+        for seed in 0..40 {
+            let strategies: Vec<Box<dyn Strategy>> =
+                vec![Box::new(GreedyStrategy), Box::new(GreedyStrategy)];
+            let rules = Box::new(StandardRules::with_seat_sides(sides.to_vec(), false));
+            let history = Game::new(rules, strategies, seed)
+                .expect("new game")
+                .play()
+                .expect("play");
+            assert!(!history.truncated, "{sides:?} seed {seed} never finished");
+            wins[history.winners[0].0 as usize] += 1;
+        }
+        assert!(wins.iter().all(|w| *w > 0), "{sides:?} wins: {wins:?}");
+    }
 }

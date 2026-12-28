@@ -11,10 +11,12 @@
 
 	interface Props {
 		history: GameHistory;
+		/** Board color per player, when the game skipped a color. */
+		seatSides?: number[];
 		onClose: () => void;
 	}
 
-	const { history, onClose }: Props = $props();
+	const { history, seatSides, onClose }: Props = $props();
 
 	const theme = useTheme();
 
@@ -33,7 +35,7 @@
 		try {
 			const wasm = await loadWasm();
 			geometry = parseJsonOrThrow<BoardGeometry>(wasm.get_board_geometry('Standard'));
-			const c = new HistoryCursor(history, geometry);
+			const c = new HistoryCursor(history, geometry, seatSides);
 			cursor = c;
 			viewState = c.currentState;
 			index = c.index;
@@ -104,7 +106,8 @@
 
 	const winnerLabel = $derived.by(() => {
 		if (history.winners.length === 0) return 'No winner recorded';
-		return `Winner: ${PLAYER_NAMES[history.winners[0]] ?? `P${history.winners[0]}`}`;
+		const winner = history.winners[0];
+		return `Winner: ${PLAYER_NAMES[seatSides?.[winner] ?? winner] ?? `P${winner}`}`;
 	});
 </script>
 

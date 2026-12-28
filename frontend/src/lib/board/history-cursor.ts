@@ -39,7 +39,8 @@ export class HistoryCursor {
 
 	constructor(
 		readonly history: GameHistory,
-		readonly geometry: BoardGeometry
+		readonly geometry: BoardGeometry,
+		seatSides?: number[]
 	) {
 		this.locators = [];
 		for (let ti = 0; ti < history.turns.length; ti++) {
@@ -50,7 +51,7 @@ export class HistoryCursor {
 				}
 			}
 		}
-		this.initialState = initialReplayState(history, geometry);
+		this.initialState = initialReplayState(history, geometry, seatSides);
 		this.cachedPrev = this.initialState;
 		this.cursor = 0;
 	}
