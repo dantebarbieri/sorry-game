@@ -228,7 +228,7 @@ export class BoardRenderer {
 		this.scene.background = new THREE.Color(skin.palette.background);
 		this.disposeGroup(this.boardStaticGroup);
 		this.buildStatic();
-		this.retintPawns();
+		this.retintPawns(this.previousState);
 		this.activeCard.setSkin(skin);
 		if (this.previousState) this.rebuildDeckDiscard(this.previousState, this.lastDiscardActor);
 	}
@@ -697,7 +697,7 @@ export class BoardRenderer {
 		}
 		// Retint in case seat mapping changed between games (e.g. a new
 		// game was started with a different color selection).
-		this.retintPawns();
+		this.retintPawns(state);
 	}
 
 	private snapPawns(state: GameStateView): void {
@@ -746,8 +746,7 @@ export class BoardRenderer {
 		}
 	}
 
-	private retintPawns(): void {
-		const state = this.previousState;
+	private retintPawns(state: GameStateView | null): void {
 		for (let p = 0; p < this.pawnMeshes.length; p++) {
 			const side = state ? this.sideFor(state, p) : p;
 			const color = this.skin.palette.players[side] ?? '#888888';
