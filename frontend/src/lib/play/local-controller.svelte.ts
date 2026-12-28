@@ -109,7 +109,7 @@ export class LocalController implements PlayController {
 		}
 	}
 
-	async #refreshAfterAction() {
+	async #refreshAfterAction(action: PlayerAction) {
 		if (this.#gameId === null) return;
 		const wasm = await loadWasm();
 		const post = parseJsonOrThrow<StateResponse>(
@@ -119,7 +119,8 @@ export class LocalController implements PlayController {
 		const play = findLastPlay(history, post.current_turn);
 		this.#gameState = post;
 		this.#reportIfFinished(history, wasm.get_engine_build());
-		if (play) {
+		// Picking a card from the hand doesn't move anything yet.
+		if (play && action.type === 'PlayMove') {
 			this.#lastStep = {
 				record: play.record,
 				player: play.player,
@@ -159,7 +160,7 @@ export class LocalController implements PlayController {
 				wasm.apply_action(this.#gameId, JSON.stringify(action))
 			);
 			this.#record?.actions.push(action);
-			await this.#refreshAfterAction();
+			await this.#refreshAfterAction(action);
 		} catch (e) {
 			this.#error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -171,19 +172,19 @@ export class LocalController implements PlayController {
 		if (this.#gameId === null || this.#stepping || this.gameOver) return;
 		const an = this.#gameState?.action_needed;
 		if (an?.type !== 'ChooseMove' && an?.type !== 'ChooseCard') return;
-		// Whichever seat is up, call its configured strategy. Human seats
-		// never reach here because the UI gates `stepBot` on viewerCanMove.
+		// Whichever seat is up, call its configured strategy. Never play for a
+		// human: in pass-and-play the view may not have turned to them yet.
 		const side = activeSeatSides(this.#setup)[an.player];
 		const seat = side === undefined ? undefined : this.#setup.seats[side];
-		const strategy = seat?.type === 'Bot' ? seat.strategy : 'Random';
+		if (seat?.type !== 'Bot') return;
 		this.#stepping = true;
 		try {
 			const wasm = await loadWasm();
 			const res = parseJsonOrThrow<StateResponse & { action: PlayerAction }>(
-				wasm.apply_bot_action(this.#gameId, strategy)
+				wasm.apply_bot_action(this.#gameId, seat.strategy)
 			);
 			this.#record?.actions.push(res.action);
-			await this.#refreshAfterAction();
+			await this.#refreshAfterAction(res.action);
 		} catch (e) {
 			this.#error = e instanceof Error ? e.message : String(e);
 		} finally {
