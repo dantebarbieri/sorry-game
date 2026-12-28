@@ -66,6 +66,12 @@ pub trait Rules: Send + Sync {
         (0..num_players as u8).collect()
     }
 
+    /// The board side `player` occupies. The owner inside a `Space` is a
+    /// side, so compare it with this rather than with the player's index.
+    fn side_of(&self, player: PlayerId) -> PlayerId {
+        player
+    }
+
     /// Publish a normalized `[-1, 1]` layout for every `SpaceId` on this
     /// board, plus per-player adjacency and slide data. One-shot snapshot —
     /// immutable for the life of a game; consumed by the renderer.
@@ -220,13 +226,6 @@ impl StandardRules {
         Self::build(play_out, sides)
     }
 
-    /// Side index for the given engine player — the color their pawns
-    /// belong to. Used internally by every function that needs to map
-    /// a PlayerId onto a specific region of the board.
-    pub fn side_of(&self, player: PlayerId) -> PlayerId {
-        PlayerId(self.seat_sides[player.0 as usize])
-    }
-
     /// Number of players configured for this rules instance.
     pub fn num_players(&self) -> usize {
         self.seat_sides.len()
@@ -378,6 +377,10 @@ impl Rules for StandardRules {
 
     fn seat_sides(&self, _num_players: usize) -> Vec<u8> {
         self.seat_sides.clone()
+    }
+
+    fn side_of(&self, player: PlayerId) -> PlayerId {
+        PlayerId(self.seat_sides[player.0 as usize])
     }
 
     fn board_geometry(&self) -> BoardGeometry {

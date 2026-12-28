@@ -35,7 +35,7 @@ pub fn distance_to_home(rules: &dyn Rules, from: SpaceId, player: PlayerId) -> u
         return 0;
     }
     if let Some(Space::StartArea(owner)) = rules.classify(from)
-        && owner == player
+        && owner == rules.side_of(player)
     {
         return START_DISTANCE;
     }
@@ -277,7 +277,7 @@ pub fn greedy_pick(
             let d = simulated_distance(view, rules, me, m, me);
             let into_safety = matches!(m,
                 Move::Advance { to, .. } | Move::StartPawn { to, .. } | Move::Sorry { to, .. }
-                    if matches!(rules.classify(*to), Some(Space::Safety(owner, _)) if owner == me)
+                    if matches!(rules.classify(*to), Some(Space::Safety(owner, _)) if owner == rules.side_of(me))
                         || *to == rules.home(me));
             (d, into_safety, m)
         })
