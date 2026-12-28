@@ -62,6 +62,9 @@ export interface PlayController {
 	readonly gameOver: boolean;
 	readonly setup: PlaySetup;
 
+	/** Whether `player` is a person playing on this device (pass-and-play). */
+	isLocalHuman(player: number): boolean;
+
 	commitAction(action: PlayerAction): Promise<void>;
 	stepBot(): Promise<void>;
 	newGame(setup?: PlaySetup): Promise<void>;

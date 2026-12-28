@@ -811,7 +811,6 @@ function chooseMoveFor(
 	state: GameStateView | null
 ): { player: number; card: string } | null {
 	if (!state) return null;
-	if (state.winners.length > 0 || state.truncated) return null;
 	const an = state.action_needed;
 	if (an.type !== 'ChooseMove') return null;
 	return { player: an.player, card: an.card };

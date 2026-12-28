@@ -1,5 +1,5 @@
 import type { BoardGeometry } from '#lib/board/geometry.ts';
-import type { GameStateView } from '#lib/board/state.ts';
+import { isGameOver, type GameStateView } from '#lib/board/state.ts';
 import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
 import type { PlayerAction } from '#lib/board/actions.ts';
 import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
@@ -80,9 +80,7 @@ export class OnlineController implements PlayController {
 		return false;
 	}
 	get gameOver() {
-		const s = this.#gameState;
-		if (!s) return false;
-		return s.winners.length > 0 || s.truncated;
+		return this.#gameState !== null && isGameOver(this.#gameState);
 	}
 	get setup() {
 		return this.#setup;
@@ -196,6 +194,10 @@ export class OnlineController implements PlayController {
 		this.#resender.send({ type: 'Action', action });
 	}
 
+	isLocalHuman() {
+		return false;
+	}
+
 	async stepBot() {
 		// No-op: the server plays bots server-side.
 	}
@@ -216,6 +218,7 @@ export class OnlineController implements PlayController {
 
 	// ─── Lobby controls ──────────────────────────────────────────────────
 
+	/** `playerType` is `Empty` (an open seat) or `Bot:<strategy>`. */
 	configureSlot(slot: number, playerType: string) {
 		this.#ws?.send({ type: 'ConfigureSlot', slot, player_type: playerType });
 	}

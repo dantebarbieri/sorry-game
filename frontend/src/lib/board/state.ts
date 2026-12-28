@@ -18,7 +18,7 @@ export interface GameStateView {
 	deck_remaining: number;
 	/** Discard pile, oldest → newest; last element is the card most recently played. */
 	discard: string[];
-	/** Non-empty when the game has ended. */
+	/** Players who have finished, in order. See `isGameOver` for the end. */
 	winners: number[];
 	truncated: boolean;
 	/**
@@ -36,6 +36,12 @@ export interface GameStateView {
 	seat_sides?: number[];
 	/** Cards held by each player in Holding Grudges; null when hidden. */
 	hands?: (string[] | null)[];
+}
+
+/** Whether the game has ended. In Play Out, `winners` fills up as players
+ *  finish while the rest play on, so it can't tell you this. */
+export function isGameOver(state: GameStateView): boolean {
+	return state.action_needed.type === 'GameOver';
 }
 
 /** Whether nothing on the table moved between two states, as when a player

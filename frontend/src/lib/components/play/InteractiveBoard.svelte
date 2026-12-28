@@ -144,11 +144,6 @@
 		selectedPawn = null;
 	}
 
-	async function passMove() {
-		if (viewer === null) return;
-		await controller.passFor(viewer);
-	}
-
 	function onPick(hit: PickHit | null) {
 		const s = controller.gameState;
 		if (!s || !viewerCanMove) return;
@@ -307,7 +302,7 @@
 		if (!s) return false;
 		const an = s.action_needed;
 		if (an.type !== 'ChooseMove' && an.type !== 'ChooseCard') return false;
-		return viewer === null || an.player !== viewer;
+		return an.player !== viewer && !controller.isLocalHuman(an.player);
 	}
 
 	$effect(() => {
@@ -331,7 +326,9 @@
 		if (!s) return false;
 		const an = s.action_needed;
 		if (an.type !== 'ChooseMove') return false;
-		if (viewer === null || an.player !== viewer) return false;
+		// In pass-and-play the view doesn't turn for a forced pass, so pass for
+		// whichever local player is up.
+		if (an.player !== viewer && !controller.isLocalHuman(an.player)) return false;
 		return onlyPassIsLegal(an.legal_moves);
 	}
 
@@ -343,7 +340,7 @@
 			if (an?.type !== 'ChooseMove') return;
 			const nonPassCount = an.legal_moves.filter((m) => m.type !== 'Pass').length;
 			if (nonPassCount > 0) return;
-			void passMove();
+			void controller.passFor(an.player);
 		}, 500);
 		return () => clearTimeout(timer);
 	});
