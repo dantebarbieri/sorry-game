@@ -1381,10 +1381,14 @@ async fn replay_endpoint_fails_closed_without_seat_record() {
 /// A finished local game: human Red (seat 0) against Greedy Yellow and
 /// Sidekick Green, played with the server's engine.
 fn local_game_body(client_game_id: Uuid, seed: u64) -> Value {
+    local_game_body_with(client_game_id, seed, "Standard")
+}
+
+fn local_game_body_with(client_game_id: Uuid, seed: u64, rules: &str) -> Value {
     use sorry_core::{GreedyStrategy, InteractiveGame, StandardRules};
     let sides = vec![0u8, 2, 3];
     let mut game = InteractiveGame::new_with_strategy_names(
-        Box::new(StandardRules::with_seat_sides(sides.clone(), false)),
+        Box::new(StandardRules::from_name(rules, Some(sides)).unwrap()),
         vec!["Human".into(), "Greedy".into(), "Sidekick".into()],
         seed,
     )
@@ -1405,7 +1409,7 @@ fn local_game_body(client_game_id: Uuid, seed: u64) -> Value {
         "ended_at": now,
         "human_seat": 0,
         "record": {
-            "rules": "Standard",
+            "rules": rules,
             "seed": seed,
             "seats": [
                 { "side": 0 },
@@ -1521,6 +1525,34 @@ async fn local_game_is_verified_stored_and_reported() {
     assert_eq!(get(Some(&token)).await.unwrap().status(), 200);
     assert_eq!(get(Some(&other)).await.unwrap().status(), 404);
     assert_eq!(get(None).await.unwrap().status(), 404);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_grudges_games_are_kept_apart_in_history() {
+    let env = Env::new().await;
+    let (_state, addr) = spawn_state(env.lobby()).await;
+    let http = reqwest::Client::new();
+    let token = env.fake.issuer.issue(&env.claims("Alice"));
+    let body = local_game_body_with(Uuid::new_v4(), 42, "PlayOut+Grudges3");
+    let (status, res) = post_local(&http, addr, Some(&token), &body).await;
+    assert_eq!(status, 200, "{res}");
+    env.deliver().await;
+    let h = env
+        .fake
+        .history(res["local_ref"].as_str().unwrap().parse().unwrap())
+        .expect("history delivered");
+    assert!(!h.rated);
+    assert_eq!(h.pool, "sorry:casual-grudges");
+    assert_eq!(h.variant, "PlayOut+Grudges3");
+    assert_eq!(h.facets["rules"], json!("play_out"));
+    assert_eq!(h.facets["hand_size"], json!(3));
+    let mut places: Vec<_> = h.seats.iter().map(|s| s.place.unwrap()).collect();
+    places.sort();
+    assert_eq!(places, [1, 2, 3]);
+
+    let mut bad = local_game_body(Uuid::new_v4(), 42);
+    bad["record"]["rules"] = json!("PlayOut+Grudges9");
+    assert_eq!(post_local(&http, addr, Some(&token), &bad).await.0, 422);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

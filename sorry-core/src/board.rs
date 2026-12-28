@@ -39,6 +39,11 @@ impl BoardState {
         Self { pawns }
     }
 
+    /// Board with pawns at `positions[player][pawn]`.
+    pub fn from_positions(positions: Vec<Vec<SpaceId>>) -> Self {
+        Self { pawns: positions }
+    }
+
     pub fn num_players(&self) -> usize {
         self.pawns.len()
     }

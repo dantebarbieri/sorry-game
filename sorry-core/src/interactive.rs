@@ -39,7 +39,10 @@ pub enum ActionNeeded {
     ChooseCard {
         player: PlayerId,
         hand: Vec<Card>,
+        /// Every card may be played, even one that can't move anything.
         legal_card_indices: Vec<usize>,
+        /// The cards that can move a pawn right now.
+        playable_card_indices: Vec<usize>,
     },
     /// Player must pick a move for `card`.
     ChooseMove {
@@ -114,7 +117,7 @@ pub struct PlayerView {
     pub drawn_card: Option<Card>,
     pub rules_name: String,
     pub strategy_names: Vec<String>,
-    /// `ChooseCard::hand` is redacted (to an empty `Vec`) when
+    /// `ChooseCard::hand` and its playable cards are redacted (to an empty `Vec`) when
     /// `viewer != player` so spectators don't see another player's hand.
     pub action_needed: ActionNeeded,
     pub winners: Vec<PlayerId>,
@@ -341,6 +344,7 @@ impl InteractiveGame {
                     player,
                     hand,
                     legal_card_indices,
+                    ..
                 },
                 PlayerAction::ChooseCard { hand_index },
             ) => {
@@ -499,10 +503,12 @@ impl InteractiveGame {
                 player,
                 hand: _,
                 legal_card_indices,
+                playable_card_indices: _,
             } if Some(*player) != viewer => ActionNeeded::ChooseCard {
                 player: *player,
                 hand: Vec::new(),
                 legal_card_indices: legal_card_indices.clone(),
+                playable_card_indices: Vec::new(),
             },
             other => other.clone(),
         };
@@ -635,10 +641,20 @@ impl InteractiveGame {
             self.hands[current.0 as usize].push(card);
             let hand = self.hands[current.0 as usize].clone();
             let legal_card_indices: Vec<usize> = (0..hand.len()).collect();
+            let playable_card_indices = legal_card_indices
+                .iter()
+                .copied()
+                .filter(|i| {
+                    legal_moves(&*self.rules, &self.board, current, hand[*i])
+                        .iter()
+                        .any(|m| !matches!(m, Move::Pass))
+                })
+                .collect();
             self.action_needed = ActionNeeded::ChooseCard {
                 player: current,
                 hand,
                 legal_card_indices,
+                playable_card_indices,
             };
         }
         Ok(())

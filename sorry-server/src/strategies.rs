@@ -8,29 +8,13 @@ use sorry_core::{
 };
 
 pub fn make_rules(name: &str) -> Result<Box<dyn Rules>, String> {
-    match name {
-        "Standard" | "" => Ok(Box::new(StandardRules::new())),
-        "PlayOut" => Ok(Box::new(StandardRules::new_play_out())),
-        other => Err(format!("unknown rules variant: {other}")),
-    }
+    Ok(Box::new(StandardRules::from_name(name, None)?))
 }
 
 /// Rules with an explicit seat→board-side mapping (browser games may skip
 /// colors). `sides` must be distinct values in `0..4`.
 pub fn make_rules_with_sides(name: &str, sides: Vec<u8>) -> Result<Box<dyn Rules>, String> {
-    let play_out = match name {
-        "Standard" | "" => false,
-        "PlayOut" => true,
-        other => return Err(format!("unknown rules variant: {other}")),
-    };
-    let distinct = sides
-        .iter()
-        .enumerate()
-        .all(|(i, s)| *s < 4 && !sides[..i].contains(s));
-    if sides.is_empty() || sides.len() > 4 || !distinct {
-        return Err("invalid seat sides".to_string());
-    }
-    Ok(Box::new(StandardRules::with_seat_sides(sides, play_out)))
+    Ok(Box::new(StandardRules::from_name(name, Some(sides))?))
 }
 
 pub fn make_strategy(name: &str) -> Result<Box<dyn Strategy>, String> {
@@ -47,6 +31,7 @@ pub fn make_strategy(name: &str) -> Result<Box<dyn Strategy>, String> {
     }
 }
 
+/// Base rules. Any of them can add `+Grudges<n>`; see `sorry_core::RulesName`.
 pub fn available_rules() -> Vec<String> {
     vec!["Standard".to_string(), "PlayOut".to_string()]
 }

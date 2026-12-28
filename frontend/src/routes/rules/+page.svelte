@@ -13,7 +13,7 @@
 
 	interface StrategyDescription {
 		name: string;
-		description: string;
+		summary: string;
 		complexity: string;
 	}
 
@@ -47,6 +47,7 @@
 		{ id: 'slides', label: 'Slides' },
 		{ id: 'sorry', label: 'Sorry!' },
 		{ id: 'winning', label: 'Winning' },
+		{ id: 'grudges', label: 'Holding Grudges' },
 		{ id: 'strategies', label: 'Strategies' }
 	];
 </script>
@@ -161,6 +162,23 @@
 			</p>
 		</section>
 
+		<section id="grudges">
+			<h2>Holding Grudges</h2>
+			<p>
+				An optional variation with a hand of cards, for more strategy. It works with both the
+				standard and Play Out rules.
+			</p>
+			<ol>
+				<li>Everyone starts with the same number of cards, from 1 to 5. We suggest 3.</li>
+				<li>On your turn, draw a card into your hand, then play any one card you hold.</li>
+				<li>
+					You can play a card that has no move, even while holding one that does. But if the
+					card you play can move, you <em>must</em> move.
+				</li>
+				<li>A 2 lets you do it all again: draw another card, then play another.</li>
+			</ol>
+		</section>
+
 		<section id="strategies">
 			<h2>Strategies</h2>
 			<p>
@@ -173,7 +191,7 @@
 						<li>
 							<strong>{s.name}</strong>
 							<span class="tag tag-{s.complexity.toLowerCase()}">{s.complexity}</span>
-							— {s.description}
+							— {s.summary}
 						</li>
 					{/each}
 				</ul>

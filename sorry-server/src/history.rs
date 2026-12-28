@@ -25,7 +25,7 @@ use serde_json::{Map, json};
 use sorry_core::InteractiveGame;
 use sorry_core::history::Action;
 
-use crate::accounts::{self, LEDGER_RULES};
+use crate::accounts::{self};
 use crate::store::{self, GameConfig, LedgerMode, SeatRecord};
 use crate::strategies::make_rules;
 
@@ -74,7 +74,9 @@ pub fn build_report(input: HistoryInput<'_>) -> Option<HistoryReport> {
     let truncated = game.is_some_and(|g| g.history().truncated);
     let abandoned = input.abandoned || truncated || game.is_none_or(|g| !g.is_over());
     let n = seats.len();
-    let play_out = config.rules == LEDGER_RULES;
+    let rules_name = sorry_core::RulesName::parse(&config.rules);
+    let play_out = rules_name.is_some_and(|r| r.play_out);
+    let hand_size = rules_name.map_or(0, |r| r.hand_size);
     let finish_order: Vec<usize> = game
         .map(|g| g.history().winners.iter().map(|p| p.0 as usize).collect())
         .unwrap_or_default();
@@ -187,6 +189,9 @@ pub fn build_report(input: HistoryInput<'_>) -> Option<HistoryReport> {
     let rules_facet = if play_out { "play_out" } else { "standard" };
     let mut facets = Map::new();
     facets.insert("rules".into(), json!(rules_facet));
+    if hand_size > 0 {
+        facets.insert("hand_size".into(), json!(hand_size));
+    }
     facets.insert("num_players".into(), json!(n));
     if let Some(t) = config.turn_timer_secs {
         facets.insert("turn_timer_secs".into(), json!(t));
@@ -208,6 +213,7 @@ pub fn build_report(input: HistoryInput<'_>) -> Option<HistoryReport> {
         pool: match config.ledger {
             Some(LedgerMode::Rated) => accounts::RATED_POOL.to_string(),
             Some(LedgerMode::Casual) => accounts::CASUAL_POOL.to_string(),
+            None if hand_size > 0 => "sorry:casual-grudges".to_string(),
             None if play_out => accounts::CASUAL_POOL.to_string(),
             None => "sorry:casual-standard".to_string(),
         },

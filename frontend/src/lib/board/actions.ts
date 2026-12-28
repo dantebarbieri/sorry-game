@@ -50,6 +50,8 @@ export type ActionNeeded =
 			player: PlayerId;
 			hand: string[];
 			legal_card_indices: number[];
+			/** The cards that can move a pawn right now. */
+			playable_card_indices: number[];
 	  }
 	| {
 			type: 'ChooseMove';

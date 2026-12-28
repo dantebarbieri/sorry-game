@@ -68,6 +68,25 @@ points.
 - **Synthetic recovery:** every parameter is recovered within 3 SE.
 - **Golden:** a 500-game fixed-seed run and its fit hash to `02e846ca…` twice.
 
+## Holding Grudges
+
+Games with a hand of cards are unrated, so these win rates are only a guide to
+difficulty and don't feed `calibration.json`. Each row is 20,000 four-player
+Standard games with bots drawn at random for every seat; 25% is average.
+
+| Hand size | Greedy | Not Sorry | Teleporter | Sidekick | Survivor | Reverse | Random | Loser | Turns |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 (no hand) | 38.5% | 38.4% | 32.3% | 29.3% | 25.8% | 23.2% | 9.2% | 2.8% | 208 |
+| 1 | 41.6% | 41.5% | 34.5% | 33.4% | 29.9% | 14.0% | 4.4% | 0.1% | 161 |
+| 2 | 42.8% | 43.2% | 35.8% | 33.3% | 30.0% | 11.4% | 2.9% | 0.1% | 145 |
+| 3 | 42.9% | 43.7% | 36.6% | 33.4% | 30.9% | 9.5% | 2.4% | 0.0% | 137 |
+| 4 | 44.1% | 44.6% | 36.1% | 34.4% | 30.3% | 7.5% | 2.2% | 0.0% | 139 |
+| 5 | 45.1% | 45.4% | 36.4% | 33.5% | 29.5% | 6.5% | 2.1% | 0.0% | 158 |
+
+```bash
+cargo run --release -p sorry-core --example grudges_strength
+```
+
 ## Deploying
 
 In the accounts service:
