@@ -12,9 +12,24 @@ import {
 	type RoomLobbyState,
 	type ServerMessage
 } from './ws-client';
-import { wsUrl } from './rest-client';
+import { ApiError, partyInfo, wsUrl } from './rest-client';
 import { gameToken } from './accounts.svelte';
 import { PausedResender } from './paused-resender';
+import { PartySeatKeeper } from './party-seat';
+import type { Session } from './session';
+
+/** `Kicked` reason when a seat is released, not taken away by the host. */
+const KICKED_FOR_ABSENCE = 'Disconnected for too long';
+
+/** The game server is up, so a refused connection means the seat is gone. */
+async function serverAnswers(baseUrl: string, partyId: string): Promise<boolean> {
+	try {
+		await partyInfo(partyId, baseUrl);
+		return true;
+	} catch (e) {
+		return e instanceof ApiError && e.status === 404;
+	}
+}
 
 function playerViewToGameState(pv: PlayerView): GameStateView {
 	return {
@@ -32,6 +47,16 @@ function playerViewToGameState(pv: PlayerView): GameStateView {
 		seat_sides: pv.seat_sides,
 		hands: pv.hands
 	};
+}
+
+export interface PartyOptions {
+	party: NonNullable<Session['party']>;
+	/** Whether the player is looking at the online game. */
+	active: () => boolean;
+	/** The room answered; the seat is good. */
+	onSeated: () => void;
+	/** The seat is gone: go back through the party link. */
+	onSeatLost: () => void;
 }
 
 export type OnlineRole = 'player' | 'spectator';
@@ -52,6 +77,7 @@ export class OnlineController implements PlayController {
 	#playingCard = $state(false);
 	/** The move to send once the server has accepted its card. */
 	#queuedMove: Move | null = null;
+	#party: PartySeatKeeper | null = null;
 	#resender = new PausedResender(
 		(msg) => this.#ws?.send(msg),
 		(updating) => (this.#updating = updating)
@@ -105,7 +131,7 @@ export class OnlineController implements PlayController {
 		return this.#lobby?.spectators ?? [];
 	}
 
-	async connect(baseUrl: string, code: string, token: string, viewer: number, role: OnlineRole = 'player') {
+	async connect(baseUrl: string, code: string, token: string, viewer: number, role: OnlineRole = 'player', party?: PartyOptions) {
 		this.#role = role;
 		this.#baseUrl = baseUrl;
 		this.#viewer = role === 'spectator' ? null : viewer;
@@ -124,6 +150,16 @@ export class OnlineController implements PlayController {
 			return;
 		}
 
+		this.#party?.dispose();
+		this.#party = party
+			? new PartySeatKeeper({
+					active: party.active,
+					serverAnswers: () => serverAnswers(baseUrl, party.party.id),
+					wake: () => this.#ws?.wake(),
+					onSeated: party.onSeated,
+					onSeatLost: party.onSeatLost
+				})
+			: null;
 		this.#ws = new RoomWsClient({
 			url: wsUrl(baseUrl, code, token),
 			onMessage: (msg) => this.#onMessage(msg),
@@ -138,12 +174,16 @@ export class OnlineController implements PlayController {
 						? 'Your accounts session ended. Sign in again, then rejoin.'
 						: `This seat belongs to a different account${reason ? ` (${reason})` : ''}. Sign in with that account to rejoin.`;
 				this.#status = 'closed';
-			}
+				this.#party?.seatLost();
+			},
+			onConnectFailed: () => void this.#party?.connectFailed()
 		});
 		this.#ws.connect();
 	}
 
 	disconnect() {
+		this.#party?.dispose();
+		this.#party = null;
 		this.#resender.dispose();
 		this.#ws?.dispose();
 		this.#ws = null;
@@ -153,6 +193,7 @@ export class OnlineController implements PlayController {
 	#onMessage(msg: ServerMessage) {
 		switch (msg.type) {
 			case 'RoomState':
+				this.#party?.seated();
 				this.#lobby = msg.state;
 				// Derive the play setup so it matches what the server is using.
 				this.#setup = {
@@ -169,6 +210,7 @@ export class OnlineController implements PlayController {
 			case 'ActionApplied':
 			case 'BotAction':
 			case 'TimeoutAction':
+				this.#party?.seated();
 				this.#resender.settled();
 				this.#gameState = playerViewToGameState(msg.state);
 				// The server doesn't resend the lobby when a game starts.
@@ -187,6 +229,11 @@ export class OnlineController implements PlayController {
 				this.#error = `${msg.code}: ${msg.message}`;
 				break;
 			case 'Kicked':
+				if (this.#party && msg.reason === KICKED_FOR_ABSENCE) {
+					this.#ws?.dispose();
+					this.#party.seatLost();
+					break;
+				}
 				this.#error = `Kicked: ${msg.reason}`;
 				this.disconnect();
 				break;

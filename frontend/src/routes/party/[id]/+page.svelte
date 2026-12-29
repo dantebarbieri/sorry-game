@@ -25,6 +25,8 @@
 
 	const ACCOUNT_WAIT_MS = 2000;
 
+	/** Why the room sent us back here, if it did; only for the first try. */
+	let sentBack = page.state.party;
 	const partyId = (page.params.id ?? '').toLowerCase();
 
 	let view = $state<'opening' | 'name' | 'problem'>('opening');
@@ -51,8 +53,14 @@
 			cleanName(playerName) ||
 			nameFromHash(page.url.hash) ||
 			cleanName(loadPlayerName());
-		if (playerName) await join();
-		else view = 'name';
+		const reason = sentBack;
+		if (reason === 'failed') {
+			sentBack = undefined;
+			problem = { message: "Couldn't connect to the game.", canWatch: false };
+			view = 'problem';
+		} else if (!playerName) view = 'name';
+		else if (reason === 'watch') await watch();
+		else await join();
 	}
 
 	async function join() {
@@ -98,12 +106,14 @@
 	/** Save the session and hand over to the room page, which connects. */
 	async function enter(getSession: () => Promise<Session>) {
 		view = 'opening';
+		const retried = sentBack !== undefined;
+		sentBack = undefined;
 		try {
 			const session = await getSession();
 			savePartyToken(partyId, session.token);
 			savePlayerName(playerName);
 			if (left) return;
-			saveSession(session);
+			saveSession({ ...session, party: { id: partyId, name: playerName, retried } });
 			await goto(`/play?room=${encodeURIComponent(session.code)}`, { replaceState: true });
 		} catch (e) {
 			problem = partyProblem(e);

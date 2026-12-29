@@ -14,6 +14,13 @@ export type Session = {
 	role: OnlineRole;
 	/** Seat index for players, spectator index for spectators. */
 	index: number;
+	/** Set when a party link led here, to get back in if the seat is lost. */
+	party?: {
+		id: string;
+		name: string;
+		/** Already rejoined once without reaching the room since. */
+		retried?: boolean;
+	};
 };
 
 export function loadSetup(): PlaySetup | null {

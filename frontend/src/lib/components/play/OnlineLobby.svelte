@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import {
 		createRoom,
 		joinRoom,
@@ -11,7 +12,7 @@
 		type JoinRoomResponse,
 		type SpectateRoomResponse
 	} from '#lib/play/rest-client.ts';
-	import type { OnlineController } from '#lib/play/online-controller.svelte.ts';
+	import type { OnlineController, PartyOptions } from '#lib/play/online-controller.svelte.ts';
 	import {
 		clearSession,
 		loadSession,
@@ -31,11 +32,13 @@
 		controller: OnlineController;
 		/** Room from a `/rooms/{code}` link; joined once signed in. */
 		initialRoom?: string | null;
+		/** Whether the player is looking at the online game. */
+		active?: () => boolean;
 		/** Emitted once we have a session and the WS is connected. */
 		onConnected: () => void;
 	}
 
-	const { controller, initialRoom = null, onConnected }: Props = $props();
+	const { controller, initialRoom = null, active = () => true, onConnected }: Props = $props();
 
 	const theme = useTheme();
 
@@ -173,12 +176,36 @@
 				stored.code,
 				stored.token,
 				stored.index,
-				stored.role
+				stored.role,
+				partyOptions(stored)
 			);
 			mode = 'connected';
 			onConnected();
 		}
 	});
+
+	function partyOptions({ party, role }: Session): PartyOptions | undefined {
+		if (!party) return undefined;
+		let retried = party.retried ?? false;
+		return {
+			party,
+			active,
+			onSeated: () => {
+				const stored = loadSession();
+				if (retried && stored?.party) {
+					saveSession({ ...stored, party: { ...stored.party, retried: false } });
+				}
+				retried = false;
+			},
+			onSeatLost: () => {
+				const next = retried ? 'failed' : role === 'spectator' ? 'watch' : 'rejoin';
+				void goto(`/party/${party.id}#name=${encodeURIComponent(party.name)}`, {
+					replaceState: true,
+					state: { party: next }
+				});
+			}
+		};
+	}
 
 	async function doCreate() {
 		if (!playerName.trim()) {

@@ -223,7 +223,7 @@
 	</div>
 
 	{#if mode === 'online' && !showBoard}
-		<OnlineLobby controller={online} initialRoom={linkedRoom} onConnected={() => { /* lobby shown until phase leaves 'lobby' */ }} />
+		<OnlineLobby controller={online} initialRoom={linkedRoom} active={() => mode === 'online'} onConnected={() => { /* lobby shown until phase leaves 'lobby' */ }} />
 	{:else if !showBoard}
 		<!-- Local mode pre-game pane; the drawer lives in LocalPreGame and
 		     also handles the mid-game "new game" reopen. -->

@@ -2,15 +2,17 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use futures::StreamExt;
 use serde_json::{Value, json};
-use sorry_server::lobby::{Lobby, UPDATING};
+use sorry_server::lobby::{Lobby, PartySeat, UPDATING};
 use sorry_server::messages::PlayerSlotType;
 use sorry_server::room::RoomPhase;
 use sorry_server::store::Store;
 use sorry_server::{AppStateInner, build_app, resume};
 use tokio::net::TcpListener;
+use tokio_tungstenite::connect_async;
 use uuid::Uuid;
 
 async fn serve(lobby: Lobby) -> SocketAddr {
@@ -257,4 +259,144 @@ async fn link_survives_a_restart_with_its_game() {
     let room = room.lock().await;
     assert_eq!(room.phase, RoomPhase::InGame);
     assert!(matches!(room.players[0].slot_type, PlayerSlotType::Human));
+}
+
+fn minutes_ago(minutes: u64) -> Option<Instant> {
+    Instant::now().checked_sub(Duration::from_secs(minutes * 60))
+}
+
+#[tokio::test]
+async fn party_seat_outlasts_a_locked_phone_and_can_be_retaken_after_release() {
+    let lobby = Lobby::new(10);
+    let party = Uuid::new_v4();
+    let host = lobby
+        .join_party(party, "Mom".into(), None, None)
+        .await
+        .unwrap();
+    let dad = lobby
+        .join_party(party, "Dad".into(), None, None)
+        .await
+        .unwrap();
+    let room = lobby.get_room(&host.code).unwrap();
+    {
+        let mut room = room.lock().await;
+        let grace = room.lobby_seat_grace();
+        room.players[1].disconnected_at = minutes_ago(9);
+        assert!(room.auto_kick_disconnected(grace).is_empty());
+        room.players[1].disconnected_at = minutes_ago(11);
+        for (_, token) in room.auto_kick_disconnected(grace) {
+            lobby.sessions.remove(&token.unwrap());
+        }
+        assert_eq!(room.players[1].slot_type, PlayerSlotType::Empty);
+    }
+
+    let back = lobby
+        .join_party(party, "Dad".into(), Some(dad.token.as_str()), None)
+        .await
+        .unwrap();
+    assert_eq!((back.code, back.player_index), (dad.code, 1));
+    assert_ne!(back.token, dad.token);
+    assert_eq!(room.lock().await.players[1].name, "Dad");
+}
+
+#[tokio::test]
+async fn normal_rooms_keep_the_short_grace() {
+    let lobby = Lobby::new(10);
+    let (code, _, _) = lobby.create_room("Alice".into(), 2, None, None).unwrap();
+    let room = lobby.get_room(&code).unwrap();
+    assert_eq!(
+        room.lock().await.lobby_seat_grace(),
+        Duration::from_secs(60)
+    );
+}
+
+#[tokio::test]
+async fn host_can_replace_an_absent_party_player_and_start() {
+    let lobby = Lobby::new(10);
+    let party = Uuid::new_v4();
+    let mut code = String::new();
+    for name in ["Mom", "Dad"] {
+        let seat = lobby.join_party(party, name.into(), None, None).await;
+        code = seat.unwrap().code;
+    }
+    let room = lobby.get_room(&code).unwrap();
+    let mut room = room.lock().await;
+    room.players[1].disconnected_at = minutes_ago(1);
+    room.kick_player(1).unwrap();
+    for slot in 1..4 {
+        room.configure_slot(slot, "Bot:Greedy").unwrap();
+    }
+    room.start_game().unwrap();
+}
+
+#[tokio::test]
+async fn returning_player_becomes_host_when_the_party_host_is_away() {
+    let lobby = Lobby::new(10);
+    let party = Uuid::new_v4();
+    let mut seats = Vec::new();
+    for name in ["Mom", "Dad"] {
+        let seat = lobby.join_party(party, name.into(), None, None).await;
+        seats.push(seat.unwrap());
+    }
+    let room = lobby.get_room(&seats[0].code).unwrap();
+    for player in &mut room.lock().await.players[..2] {
+        player.disconnected_at = minutes_ago(1);
+    }
+    let addr = serve(lobby).await;
+
+    let url = |seat: &PartySeat| {
+        format!(
+            "ws://{addr}/api/rooms/{}/ws?token={}",
+            seat.code, seat.token
+        )
+    };
+    let (mut dad, _) = connect_async(url(&seats[1])).await.unwrap();
+    let state = next_json(&mut dad).await;
+    assert_eq!(state["type"], "RoomState");
+    assert_eq!(state["state"]["creator"], 1);
+
+    // The host sees people come and go without reloading.
+    let (mom, _) = connect_async(url(&seats[0])).await.unwrap();
+    while next_json(&mut dad).await["state"]["players"][0]["connected"] != true {}
+    drop(mom);
+    while next_json(&mut dad).await["state"]["players"][0]["connected"] != false {}
+}
+
+#[tokio::test]
+async fn an_old_socket_closing_does_not_mark_a_returned_player_away() {
+    let lobby = Lobby::new(10);
+    let seat = lobby
+        .join_party(Uuid::new_v4(), "Mom".into(), None, None)
+        .await
+        .unwrap();
+    let room = lobby.get_room(&seat.code).unwrap();
+    let addr = serve(lobby).await;
+    let url = format!(
+        "ws://{addr}/api/rooms/{}/ws?token={}",
+        seat.code, seat.token
+    );
+    let (mut old, _) = connect_async(&url).await.unwrap();
+    next_json(&mut old).await;
+    let (mut new, _) = connect_async(&url).await.unwrap();
+    next_json(&mut new).await;
+
+    drop(old);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(room.lock().await.players[0].connected);
+    drop(new);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!room.lock().await.players[0].connected);
+}
+
+async fn next_json(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+) -> Value {
+    let msg = tokio::time::timeout(Duration::from_secs(5), ws.next())
+        .await
+        .expect("ws message timeout")
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(msg.to_text().unwrap()).unwrap()
 }
