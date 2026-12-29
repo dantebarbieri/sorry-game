@@ -19,12 +19,12 @@ export interface JoinRoomResponse {
 	player_index: number;
 }
 
-export interface JoinPartyRequest {
+export interface PartyJoinRequest {
 	player_name: string;
 	/** Session this browser already has, to return to its seat. */
 	session_token?: string;
 }
-export interface JoinPartyResponse extends JoinRoomResponse {
+export interface PartyJoinResponse extends JoinRoomResponse {
 	room_code: string;
 	created: boolean;
 }
@@ -147,8 +147,8 @@ export function joinRoom(code: string, req: JoinRoomRequest, base?: string, bear
 }
 
 /** Open a party link: creates its room, or joins the one it already has. */
-export function joinParty(id: string, req: JoinPartyRequest, base?: string, bearer?: string | null) {
-	return rpc<JoinPartyResponse>('POST', `/api/party/${id}`, req, base, bearer);
+export function joinParty(id: string, req: PartyJoinRequest, base?: string, bearer?: string | null) {
+	return rpc<PartyJoinResponse>('POST', `/api/party/${id}`, req, base, bearer);
 }
 
 /** The party's current room (404 when there is none). */

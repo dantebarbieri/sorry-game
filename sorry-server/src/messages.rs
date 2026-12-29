@@ -186,7 +186,7 @@ pub struct JoinRoomResponse {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct JoinPartyRequest {
+pub struct PartyJoinRequest {
     pub player_name: String,
     /// Session this browser already got from the link, to return to its seat.
     #[serde(default)]
@@ -194,7 +194,7 @@ pub struct JoinPartyRequest {
 }
 
 #[derive(Debug, Serialize)]
-pub struct JoinPartyResponse {
+pub struct PartyJoinResponse {
     pub room_code: String,
     pub created: bool,
     pub session_token: String,

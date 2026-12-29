@@ -32,8 +32,8 @@ use tower_http::cors::CorsLayer;
 
 use lobby::{Lobby, SessionRef};
 use messages::{
-    AccountsMeta, CreateRoomRequest, CreateRoomResponse, JoinPartyRequest, JoinPartyResponse,
-    JoinRoomRequest, JoinRoomResponse, MetaResponse, MyRoom, PlayerSlotType, RoomInfoResponse,
+    AccountsMeta, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest, JoinRoomResponse,
+    MetaResponse, MyRoom, PartyJoinRequest, PartyJoinResponse, PlayerSlotType, RoomInfoResponse,
     SpectateRoomRequest, SpectateRoomResponse,
 };
 
@@ -181,8 +181,8 @@ async fn join_party(
     State(state): State<AppState>,
     Path(party_id): Path<uuid::Uuid>,
     headers: HeaderMap,
-    Json(req): Json<JoinPartyRequest>,
-) -> Result<Json<JoinPartyResponse>, (StatusCode, String)> {
+    Json(req): Json<PartyJoinRequest>,
+) -> Result<Json<PartyJoinResponse>, (StatusCode, String)> {
     let player = request_player(&state, &headers)?;
     let seat = state
         .lobby
@@ -194,7 +194,7 @@ async fn join_party(
         )
         .await
         .map_err(lobby_error)?;
-    Ok(Json(JoinPartyResponse {
+    Ok(Json(PartyJoinResponse {
         room_code: seat.code,
         created: seat.created,
         session_token: seat.token.to_string(),
