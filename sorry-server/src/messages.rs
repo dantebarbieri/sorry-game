@@ -185,6 +185,22 @@ pub struct JoinRoomResponse {
     pub player_index: usize,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct JoinPartyRequest {
+    pub player_name: String,
+    /// Session this browser already got from the link, to return to its seat.
+    #[serde(default)]
+    pub session_token: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct JoinPartyResponse {
+    pub room_code: String,
+    pub created: bool,
+    pub session_token: String,
+    pub player_index: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct RoomInfoResponse {
     pub room_code: String,

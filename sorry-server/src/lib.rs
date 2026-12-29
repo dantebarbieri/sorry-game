@@ -32,9 +32,9 @@ use tower_http::cors::CorsLayer;
 
 use lobby::{Lobby, SessionRef};
 use messages::{
-    AccountsMeta, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest, JoinRoomResponse,
-    MetaResponse, MyRoom, PlayerSlotType, RoomInfoResponse, SpectateRoomRequest,
-    SpectateRoomResponse,
+    AccountsMeta, CreateRoomRequest, CreateRoomResponse, JoinPartyRequest, JoinPartyResponse,
+    JoinRoomRequest, JoinRoomResponse, MetaResponse, MyRoom, PlayerSlotType, RoomInfoResponse,
+    SpectateRoomRequest, SpectateRoomResponse,
 };
 
 pub struct AppStateInner {
@@ -64,6 +64,7 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
         .route("/rooms/{code}/join", post(join_room))
         .route("/rooms/{code}/spectate", post(spectate_room))
         .route("/rooms/{code}/ws", get(ws_upgrade))
+        .route("/party/{party_id}", get(party_info).post(join_party))
         .route("/replays/{local_ref}", get(replay_bundle))
         .route(
             "/history/local",
@@ -108,6 +109,15 @@ fn request_player(
         .map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))
 }
 
+/// 503 while new rooms are refused for a deploy, 400 for everything else.
+fn lobby_error(e: String) -> (StatusCode, String) {
+    if e == lobby::UPDATING {
+        (StatusCode::SERVICE_UNAVAILABLE, e)
+    } else {
+        (StatusCode::BAD_REQUEST, e)
+    }
+}
+
 async fn create_room(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -117,13 +127,7 @@ async fn create_room(
     let (code, token, player_index) = state
         .lobby
         .create_room(req.player_name, req.num_players, req.rules, player.as_ref())
-        .map_err(|e| {
-            if e == lobby::UPDATING {
-                (StatusCode::SERVICE_UNAVAILABLE, e)
-            } else {
-                (StatusCode::BAD_REQUEST, e)
-            }
-        })?;
+        .map_err(lobby_error)?;
     Ok(Json(CreateRoomResponse {
         room_code: code,
         session_token: token.to_string(),
@@ -170,6 +174,46 @@ async fn join_room(
         session_token: token.to_string(),
         player_index,
     }))
+}
+
+/// Open a party link: the first caller gets a new room, later ones join it.
+async fn join_party(
+    State(state): State<AppState>,
+    Path(party_id): Path<uuid::Uuid>,
+    headers: HeaderMap,
+    Json(req): Json<JoinPartyRequest>,
+) -> Result<Json<JoinPartyResponse>, (StatusCode, String)> {
+    let player = request_player(&state, &headers)?;
+    let seat = state
+        .lobby
+        .join_party(
+            party_id,
+            req.player_name,
+            req.session_token.as_deref(),
+            player.as_ref(),
+        )
+        .await
+        .map_err(lobby_error)?;
+    Ok(Json(JoinPartyResponse {
+        room_code: seat.code,
+        created: seat.created,
+        session_token: seat.token.to_string(),
+        player_index: seat.player_index,
+    }))
+}
+
+/// The party's room, so someone who can't be seated can watch it.
+async fn party_info(
+    State(state): State<AppState>,
+    Path(party_id): Path<uuid::Uuid>,
+) -> Result<Json<RoomInfoResponse>, (StatusCode, String)> {
+    let code = state
+        .lobby
+        .parties
+        .get(&party_id)
+        .map(|code| code.clone())
+        .ok_or((StatusCode::NOT_FOUND, "Room not found".to_string()))?;
+    room_info(State(state), Path(code)).await
 }
 
 async fn spectate_room(

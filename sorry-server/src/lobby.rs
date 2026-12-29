@@ -2,8 +2,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
+use dashmap::mapref::entry::Entry;
 use rand::Rng;
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
 use game_accounts::auth::Player;
 use game_accounts::protocol::{AbandonReason, Terminal};
@@ -21,6 +23,20 @@ const LOBBY_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// `create_room` error while the server is quiesced for a deploy; the HTTP
 /// layer maps it to 503.
 pub const UPDATING: &str = "updating";
+
+/// Seats and rules of a room opened from a party link; the same defaults as
+/// the online lobby. The host can fill seats nobody takes with bots.
+const PARTY_NUM_PLAYERS: usize = 4;
+const PARTY_RULES: &str = "Standard";
+
+/// A seat obtained through a party link.
+#[derive(Debug)]
+pub struct PartySeat {
+    pub code: String,
+    pub token: SessionToken,
+    pub player_index: usize,
+    pub created: bool,
+}
 
 /// Who a session token authenticates as inside a room.
 #[derive(Debug, Clone)]
@@ -47,6 +63,9 @@ pub struct Lobby {
     pub accounts: Option<Arc<Accounts>>,
     /// Matchmaking `request_id` → room code, for idempotent `CreateRoom`.
     pub queue_requests: DashMap<uuid::Uuid, String>,
+    /// Party link id → room code. An entry whose room is gone counts as
+    /// absent; cleanup drops it.
+    pub parties: DashMap<Uuid, String>,
     /// Deploy drain (`game-admin drain on`): no new rooms, live games
     /// continue untouched.
     pub draining: std::sync::atomic::AtomicBool,
@@ -76,6 +95,7 @@ impl Lobby {
             store,
             accounts: None,
             queue_requests: DashMap::new(),
+            parties: DashMap::new(),
             draining: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -118,6 +138,17 @@ impl Lobby {
         rules: Option<String>,
         account: Option<&Player>,
     ) -> Result<(String, SessionToken, usize), String> {
+        self.create_room_for(None, player_name, num_players, rules, account)
+    }
+
+    fn create_room_for(
+        &self,
+        party_id: Option<Uuid>,
+        player_name: String,
+        num_players: usize,
+        rules: Option<String>,
+        account: Option<&Player>,
+    ) -> Result<(String, SessionToken, usize), String> {
         if !(2..=4).contains(&num_players) {
             return Err("Player count must be 2-4".to_string());
         }
@@ -138,6 +169,7 @@ impl Lobby {
         room.players[player_index].account = slot_account(account);
         room.store = Some(self.store.clone());
         room.accounts = self.accounts.clone();
+        room.party_id = party_id;
 
         let shared = Arc::new(Mutex::new(room));
         self.rooms.insert(code.clone(), shared);
@@ -221,6 +253,85 @@ impl Lobby {
         }
 
         Ok((token, slot))
+    }
+
+    /// Open a party link: create its room, or join the one it already has.
+    /// `held_token` is a session this browser got from the link before; if
+    /// it still holds a seat in the room, that seat is returned.
+    pub async fn join_party(
+        &self,
+        party_id: Uuid,
+        player_name: String,
+        held_token: Option<&str>,
+        account: Option<&Player>,
+    ) -> Result<PartySeat, String> {
+        // The map entry stays locked while the room is created, so
+        // simultaneous opens share one room.
+        let code = match self.parties.entry(party_id) {
+            Entry::Occupied(e) if self.rooms.contains_key(e.get()) => e.get().clone(),
+            entry => {
+                let (code, token, player_index) = self.create_room_for(
+                    Some(party_id),
+                    player_name,
+                    PARTY_NUM_PLAYERS,
+                    Some(PARTY_RULES.to_string()),
+                    account,
+                )?;
+                entry.insert(code.clone());
+                return Ok(PartySeat {
+                    code,
+                    token,
+                    player_index,
+                    created: true,
+                });
+            }
+        };
+
+        let held = match held_token {
+            Some(token) => self.held_seat(&code, token, account).await?,
+            None => None,
+        };
+        let (token, player_index) = match held {
+            Some(seat) => seat,
+            None => self.join_room(&code, player_name, account).await?,
+        };
+        Ok(PartySeat {
+            code,
+            token,
+            player_index,
+            created: false,
+        })
+    }
+
+    /// The seat `token` holds in room `code`, unless it belongs to another
+    /// account. Signed out, an account's seat is an error rather than `None`
+    /// so its owner isn't given a second one.
+    async fn held_seat(
+        &self,
+        code: &str,
+        token: &str,
+        account: Option<&Player>,
+    ) -> Result<Option<(SessionToken, usize)>, String> {
+        let Some(SessionRef::Player { code: held, slot }) = self.get_session(token) else {
+            return Ok(None);
+        };
+        if held != code {
+            return Ok(None);
+        }
+        let room = self.get_room(code).ok_or("Room not found")?;
+        let room = room.lock().await;
+        let Some(player) = room.players.get(slot) else {
+            return Ok(None);
+        };
+        match (player.account, account) {
+            (Some(_), None) => Err("Sign in to return to your seat".to_string()),
+            (Some(owner), Some(caller)) if owner.id != caller.id => Ok(None),
+            _ => Ok(player
+                .session_token
+                .clone()
+                .filter(|t| t.as_str() == token)
+                .map(|t| (t, slot))),
+        }
     }
 
     /// Join a room as a spectator. No phase restriction — spectators can
@@ -326,6 +437,8 @@ impl Lobby {
             self.rooms.remove(&code);
             tracing::info!("Cleaned up stale room: {code}");
         }
+        self.parties
+            .retain(|_, code| self.rooms.contains_key(code.as_str()));
     }
 }
 

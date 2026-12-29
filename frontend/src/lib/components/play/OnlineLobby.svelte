@@ -11,7 +11,14 @@
 		type JoinRoomResponse,
 		type SpectateRoomResponse
 	} from '#lib/play/rest-client.ts';
-	import type { OnlineController, OnlineRole } from '#lib/play/online-controller.svelte.ts';
+	import type { OnlineController } from '#lib/play/online-controller.svelte.ts';
+	import {
+		clearSession,
+		loadSession,
+		savePlayerName,
+		saveSession,
+		type Session
+	} from '#lib/play/session.ts';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
 	import RulesPicker from './RulesPicker.svelte';
@@ -31,16 +38,6 @@
 	const { controller, initialRoom = null, onConnected }: Props = $props();
 
 	const theme = useTheme();
-
-	const SESSION_KEY = 'sorry:online-session';
-	type Session = {
-		baseUrl: string;
-		code: string;
-		token: string;
-		role: OnlineRole;
-		/** Seat index for players, spectator index for spectators. */
-		index: number;
-	};
 
 	let mode = $state<'landing' | 'creating' | 'joining' | 'spectating' | 'connected'>('landing');
 	let baseUrl = $state(DEFAULT_SERVER_URL);
@@ -183,38 +180,6 @@
 		}
 	});
 
-	function loadSession(): Session | null {
-		if (typeof sessionStorage === 'undefined') return null;
-		const raw = sessionStorage.getItem(SESSION_KEY);
-		if (!raw) return null;
-		try {
-			const parsed = JSON.parse(raw) as Partial<Session> & { playerIndex?: number };
-			// Back-compat: previous versions stored { playerIndex } without role.
-			if (!parsed.role) {
-				return {
-					baseUrl: parsed.baseUrl ?? DEFAULT_SERVER_URL,
-					code: parsed.code ?? '',
-					token: parsed.token ?? '',
-					role: 'player',
-					index: parsed.playerIndex ?? parsed.index ?? 0
-				};
-			}
-			return parsed as Session;
-		} catch {
-			return null;
-		}
-	}
-
-	function saveSession(session: Session) {
-		if (typeof sessionStorage === 'undefined') return;
-		sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-	}
-
-	function clearSession() {
-		if (typeof sessionStorage === 'undefined') return;
-		sessionStorage.removeItem(SESSION_KEY);
-	}
-
 	async function doCreate() {
 		if (!playerName.trim()) {
 			error = 'Enter a name';
@@ -236,6 +201,7 @@
 				index: res.player_index
 			};
 			saveSession(session);
+			savePlayerName(playerName);
 			await controller.connect(baseUrl, res.room_code, res.session_token, res.player_index, 'player');
 			mode = 'connected';
 			onConnected();
@@ -269,6 +235,7 @@
 				index: res.player_index
 			};
 			saveSession(session);
+			savePlayerName(playerName);
 			await controller.connect(baseUrl, code, res.session_token, res.player_index, 'player');
 			mode = 'connected';
 			onConnected();
@@ -301,6 +268,7 @@
 				index: res.spectator_index
 			};
 			saveSession(session);
+			savePlayerName(playerName);
 			await controller.connect(baseUrl, code, res.session_token, res.spectator_index, 'spectator');
 			mode = 'connected';
 			onConnected();

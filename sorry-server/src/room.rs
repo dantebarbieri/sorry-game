@@ -125,6 +125,8 @@ pub struct Room {
     pub turn_rev: u64,
     /// Set for rooms created by accounts matchmaking (§10.2).
     pub queue: Option<crate::queue::QueueInfo>,
+    /// Party link that opened this room.
+    pub party_id: Option<Uuid>,
     /// Disconnect grace before a rated forfeit; [`accounts::FORFEIT_GRACE`]
     /// outside tests.
     pub forfeit_grace: Duration,
@@ -189,6 +191,7 @@ impl Room {
             finished_reported: Vec::new(),
             turn_rev: 0,
             queue: None,
+            party_id: None,
             forfeit_grace: accounts::FORFEIT_GRACE,
             penalties_up_since: None,
             penalties_down: false,
@@ -507,7 +510,12 @@ impl Room {
                     &self.code,
                     seats,
                     self.turn_timer_secs,
-                    serde_json::to_value(&config).unwrap_or_default(),
+                    // The party link is a way into the room; keep it here.
+                    serde_json::to_value(GameConfig {
+                        party_id: None,
+                        ..config.clone()
+                    })
+                    .unwrap_or_default(),
                 )))],
                 None => Vec::new(),
             };
@@ -605,6 +613,7 @@ impl Room {
             finished_reported: self.finished_reported.clone(),
             human_actions: self.human_actions,
             seat_sides: None,
+            party_id: self.party_id,
         }
     }
 

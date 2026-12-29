@@ -93,6 +93,9 @@ pub struct GameConfig {
     /// may skip colors).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat_sides: Option<Vec<u8>>,
+    /// Party link that opened the room, so it still works after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub party_id: Option<uuid::Uuid>,
 }
 
 fn is_zero(n: &u64) -> bool {
