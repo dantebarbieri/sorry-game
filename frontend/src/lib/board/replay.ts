@@ -15,7 +15,12 @@ import { parseRules } from '../play/rules-name';
 
 const PAWNS_PER_PLAYER = 4;
 
-export interface ReplayState extends GameStateView {}
+export interface ReplayState extends GameStateView {
+	/** Every player's cards; empty when the rules don't use hands. */
+	hands: string[][];
+	/** The card last picked from a hand, and where it sat in that hand. */
+	last_choice: { player: number; hand_index: number; card: string } | null;
+}
 
 /**
  * Initial state at `t=0`: every pawn on its start area, full deck, empty
@@ -35,21 +40,28 @@ export function initialReplayState(
 		for (let pw = 0; pw < PAWNS_PER_PLAYER; pw++) row.push(layout.start_area);
 		pawn_positions.push(row);
 	}
+	const { handSize } = parseRules(history.rules_name);
+	// The engine deals from the end of the deck, one whole hand at a time.
+	const deck = history.initial_deck_order.slice();
+	const hands: string[][] = [];
+	for (let p = 0; handSize > 0 && p < history.num_players; p++) {
+		hands.push(deck.splice(-handSize).reverse());
+	}
 	return {
 		num_players: history.num_players,
 		pawn_positions,
 		current_player: history.starting_player,
 		turn_count: 0,
 		drawn_card: null,
-		deck_remaining:
-			history.initial_deck_order.length -
-			parseRules(history.rules_name).handSize * history.num_players,
+		deck_remaining: deck.length,
 		discard: [],
 		winners: [],
 		truncated: false,
 		current_turn: null,
 		action_needed: { type: 'GameOver', winners: [], truncated: false },
-		seat_sides: seatSides
+		seat_sides: seatSides,
+		hands,
+		last_choice: null
 	};
 }
 
@@ -59,6 +71,7 @@ function cloneState(state: ReplayState): ReplayState {
 		pawn_positions: state.pawn_positions.map((row) => row.slice()),
 		discard: state.discard.slice(),
 		winners: state.winners.slice(),
+		hands: state.hands.map((hand) => hand.slice()),
 		current_turn: state.current_turn
 			? { player: state.current_turn.player, actions: state.current_turn.actions.slice() }
 			: null
@@ -131,10 +144,13 @@ export function applyHistoryAction(
 		case 'Draw':
 			next.deck_remaining = Math.max(0, next.deck_remaining - 1);
 			next.drawn_card = action.card;
+			next.hands[player]?.push(action.card);
 			break;
 		case 'ChooseCard':
 			// Holding Grudges only: the card played comes from the hand.
 			next.drawn_card = action.card;
+			next.hands[player].splice(action.hand_index, 1);
+			next.last_choice = { player, hand_index: action.hand_index, card: action.card };
 			break;
 		case 'Play':
 			applyPlay(next, player, action);

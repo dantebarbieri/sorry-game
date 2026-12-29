@@ -169,7 +169,8 @@
 				standard and Play Out rules.
 			</p>
 			<ol>
-				<li>Everyone starts with the same number of cards, from 1 to 5. We suggest 3.</li>
+				<li>Everyone starts with the same number of cards, from 1 to 5. We suggest 3. Pick it
+					under Hand Size when you set up a game.</li>
 				<li>On your turn, draw a card into your hand, then play any one card you hold.</li>
 				<li>
 					You can play a card that has no move, even while holding one that does. But if the

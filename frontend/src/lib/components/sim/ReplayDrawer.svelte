@@ -8,6 +8,7 @@
 	import type { ReplayState } from '#lib/board/replay.ts';
 	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
+	import ReplayHands from './ReplayHands.svelte';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
 
 	interface Props {
@@ -122,20 +123,25 @@
 		<button class="close" onclick={onClose} aria-label="Close replay">✕</button>
 	</header>
 
-	<div class="board-wrap">
-		{#if error}
-			<p class="msg error">Error: {error}</p>
-		{:else if !geometry || !viewState || !cursor}
-			<p class="msg">Loading replay…</p>
-		{:else}
-			<BoardView
-				{geometry}
-				skin={theme.skin}
-				gameState={viewState}
-				{lastStep}
-				mode="replay"
-				onStepEnd={onStepEnd}
-			/>
+	<div class="stage">
+		<div class="board-wrap">
+			{#if error}
+				<p class="msg error">Error: {error}</p>
+			{:else if !geometry || !viewState || !cursor}
+				<p class="msg">Loading replay…</p>
+			{:else}
+				<BoardView
+					{geometry}
+					skin={theme.skin}
+					gameState={viewState}
+					{lastStep}
+					mode="replay"
+					onStepEnd={onStepEnd}
+				/>
+			{/if}
+		</div>
+		{#if viewState && viewState.hands.length > 0}
+			<ReplayHands gameState={viewState} skin={theme.skin} />
 		{/if}
 	</div>
 
@@ -174,6 +180,7 @@
 		transform: translateX(-50%);
 		width: min(60rem, 95vw);
 		max-height: calc(100vh - 5rem);
+		overflow-y: auto;
 		background: #141c28;
 		color: #e8ecf2;
 		border: 1px solid rgba(255, 255, 255, 0.08);
@@ -212,8 +219,14 @@
 		cursor: pointer;
 		padding: 0.2rem 0.5rem;
 	}
+	.stage {
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
 	.board-wrap {
 		position: relative;
+		flex: none;
 		height: 24rem;
 		background: rgba(0, 0, 0, 0.3);
 		border-radius: 6px;
@@ -287,6 +300,28 @@
 		}
 		.progress {
 			margin-left: auto;
+		}
+	}
+	/* A phone on its side: hands beside the board. */
+	@media (min-width: 641px) and (max-height: 500px) {
+		.drawer {
+			top: 0.5rem;
+			max-height: calc(100dvh - 1rem);
+			padding: 0.75rem;
+			gap: 0.5rem;
+		}
+		.stage {
+			flex-direction: row;
+			align-items: center;
+		}
+		.board-wrap {
+			flex: 1;
+			min-width: 0;
+			height: max(12rem, calc(100dvh - 9.5rem));
+		}
+		.stage > :global(.hands) {
+			flex: 0 0 21rem;
+			grid-template-columns: 1fr;
 		}
 	}
 </style>
