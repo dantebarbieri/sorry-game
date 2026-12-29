@@ -10,10 +10,10 @@
 	import type { ActionNeeded, SplitLeg } from '#lib/board/actions.ts';
 	import { LocalController } from '#lib/play/local-controller.svelte.ts';
 	import { localHistory, submitLocalGame } from '#lib/play/local-history.svelte.ts';
+	import { CardPicker } from '#lib/play/card-picker.svelte.ts';
 	import { OnlineController } from '#lib/play/online-controller.svelte.ts';
 	import {
 		activeSeatSides,
-		type PlayController,
 		type ViewerSeat
 	} from '#lib/play/types.ts';
 	import { edgeAzimuthForSide } from '#lib/play/seating.ts';
@@ -69,7 +69,7 @@
 		activePreset = 'edge';
 	}
 
-	const activeController = $derived<PlayController>(mode === 'local' ? local : online);
+	const activeController = new CardPicker(() => (mode === 'local' ? local : online));
 
 	// Hotseat viewer rotation — only relevant locally. Online, the server
 	// decides whose turn it is and the viewer is fixed to the client's seat.
@@ -151,6 +151,18 @@
 		if (!viewerCanMove || !s) return false;
 		const an = s.action_needed as Extract<ActionNeeded, { type: 'ChooseMove' }>;
 		return passIsLegal(an.legal_moves);
+	});
+
+	/** Auto-pass shouldn't throw away a turn on a mistaken tap. */
+	const autoPassNow = $derived(autoPass && !activeController.wastesTurn);
+	const confirmPlay = $derived.by(() => {
+		const an = activeController.gameState?.action_needed;
+		return (
+			activeController.pickedIndex !== null &&
+			an?.type === 'ChooseMove' &&
+			onlyPassIsLegal(an.legal_moves) &&
+			!autoPassNow
+		);
 	});
 
 	const canStepBot = $derived.by(() => {
@@ -249,7 +261,7 @@
 				{viewer}
 				skin={theme.skin}
 				{autoStep}
-				{autoPass}
+				autoPass={autoPassNow}
 				{preferSwap11}
 				{cameraCommand}
 				{onCameraOrbit}
@@ -263,19 +275,23 @@
 					gameState={activeController.gameState}
 					{viewer}
 					stepping={activeController.stepping}
+					changeable={activeController.pickedIndex !== null}
+					{confirmPlay}
 					{pendingLeg1}
 					{docked}
 				/>
 				<HandCards
 					skin={theme.skin}
-					gameState={activeController.gameState}
+					gameState={activeController.handState}
 					{viewer}
 					busy={activeController.stepping}
+					picked={activeController.pickedIndex}
+					{confirmPlay}
 					covered={handCovered}
 					{docked}
 					onReveal={() => (handShown = true)}
-					onChoose={(hand_index) =>
-						void activeController.commitAction({ type: 'ChooseCard', hand_index })}
+					onChoose={(handIndex) => void activeController.pick(handIndex)}
+					onConfirm={onPassClick}
 				/>
 			</div>
 		</div>

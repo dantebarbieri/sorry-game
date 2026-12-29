@@ -1,7 +1,7 @@
 import type { BoardGeometry } from '#lib/board/geometry.ts';
 import { isGameOver, type GameStateView } from '#lib/board/state.ts';
 import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
-import { findLastPlay, type GameHistory, type PlayerAction } from '#lib/board/actions.ts';
+import { findLastPlay, type GameHistory, type Move, type PlayerAction } from '#lib/board/actions.ts';
 import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 import type { PlayController, PlaySetup } from './types';
 import { activeSeatSides, DEFAULT_SETUP } from './types';
@@ -164,6 +164,11 @@ export class LocalController implements PlayController {
 		} finally {
 			this.#stepping = false;
 		}
+	}
+
+	async playCard(handIndex: number, mv: Move) {
+		await this.commitAction({ type: 'ChooseCard', hand_index: handIndex });
+		await this.commitAction({ type: 'PlayMove', mv });
 	}
 
 	isLocalHuman(player: number) {

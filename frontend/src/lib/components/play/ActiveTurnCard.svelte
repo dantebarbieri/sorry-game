@@ -10,12 +10,16 @@
 		gameState: GameStateView | null;
 		viewer: ViewerSeat;
 		stepping: boolean;
+		/** The card shown is only picked, so the player can still change it. */
+		changeable?: boolean;
+		/** The picked card can't move; waiting for the player to confirm it. */
+		confirmPlay?: boolean;
 		pendingLeg1: SplitLeg | null;
 		/** Take up space beside the board instead of floating over it. */
 		docked?: boolean;
 	}
 
-	const { skin, gameState, viewer, stepping, pendingLeg1, docked = false }: Props = $props();
+	const { skin, gameState, viewer, stepping, changeable = false, confirmPlay = false, pendingLeg1, docked = false }: Props = $props();
 
 	function sideOf(p: number): number {
 		return gameState?.seat_sides?.[p] ?? p;
@@ -37,10 +41,14 @@
 		if (an.type === 'ChooseMove') {
 			const status = pendingLeg1
 				? `Split 7 — pick leg 2`
-				: stepping
-					? 'Bot thinking…'
-					: isYou
-						? 'Choose a move'
+				: isYou
+					? confirmPlay
+						? "This card can't move"
+						: changeable
+							? 'Choose a move, or tap another card'
+							: 'Choose a move'
+					: stepping
+						? 'Bot thinking…'
 						: `${playerName} is playing`;
 			return {
 				face: 'face' as const,

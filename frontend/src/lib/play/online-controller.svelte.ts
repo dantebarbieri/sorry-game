@@ -1,7 +1,7 @@
 import type { BoardGeometry } from '#lib/board/geometry.ts';
 import { isGameOver, type GameStateView } from '#lib/board/state.ts';
 import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
-import type { PlayerAction } from '#lib/board/actions.ts';
+import type { Move, PlayerAction } from '#lib/board/actions.ts';
 import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 import type { PlayController, PlaySetup } from './types';
 import { DEFAULT_SETUP } from './types';
@@ -48,6 +48,10 @@ export class OnlineController implements PlayController {
 	#setup = $state<PlaySetup>(DEFAULT_SETUP);
 	#baseUrl: string | null = null;
 	#updating = $state(false);
+	/** A card and its move are on their way to the server. */
+	#playingCard = $state(false);
+	/** The move to send once the server has accepted its card. */
+	#queuedMove: Move | null = null;
 	#resender = new PausedResender(
 		(msg) => this.#ws?.send(msg),
 		(updating) => (this.#updating = updating)
@@ -77,7 +81,7 @@ export class OnlineController implements PlayController {
 		return this.#error;
 	}
 	get stepping() {
-		return false;
+		return this.#playingCard;
 	}
 	get gameOver() {
 		return this.#gameState !== null && isGameOver(this.#gameState);
@@ -171,12 +175,15 @@ export class OnlineController implements PlayController {
 				if (this.#lobby?.phase === 'lobby') {
 					this.#lobby = { ...this.#lobby, phase: 'in_game' };
 				}
+				this.#sendQueuedMove();
 				break;
 			case 'Paused':
 				this.#resender.paused(msg.retry_after_ms);
 				break;
 			case 'Error':
 				this.#resender.settled();
+				this.#queuedMove = null;
+				this.#playingCard = false;
 				this.#error = `${msg.code}: ${msg.message}`;
 				break;
 			case 'Kicked':
@@ -192,6 +199,25 @@ export class OnlineController implements PlayController {
 
 	async commitAction(action: PlayerAction) {
 		this.#resender.send({ type: 'Action', action });
+	}
+
+	async playCard(handIndex: number, mv: Move) {
+		if (this.#playingCard) return;
+		this.#playingCard = true;
+		this.#queuedMove = mv;
+		await this.commitAction({ type: 'ChooseCard', hand_index: handIndex });
+	}
+
+	/** One message at a time, so a paused server can't lose the card. */
+	#sendQueuedMove() {
+		const mv = this.#queuedMove;
+		const an = this.#gameState?.action_needed;
+		this.#queuedMove = null;
+		if (mv && an?.type === 'ChooseMove' && an.player === this.#viewer) {
+			void this.commitAction({ type: 'PlayMove', mv });
+		} else {
+			this.#playingCard = false;
+		}
 	}
 
 	isLocalHuman() {

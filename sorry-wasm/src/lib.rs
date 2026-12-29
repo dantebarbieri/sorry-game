@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 use sorry_core::{
-    AggregateStats, BoardGeometry, Game, GameHistory, GameStats, GreedyStrategy, InteractiveGame,
-    InteractiveGameState, LoserStrategy, NotSorryStrategy, PlayerAction, PlayerId, RandomStrategy,
-    ReverseStrategy, Rules, SidekickStrategy, Simulator, SimulatorConfig, StandardRules, Strategy,
-    StrategyDescription, SurvivorStrategy, TeleporterStrategy,
+    AggregateStats, BoardGeometry, BoardState, Card, Game, GameHistory, GameStats, GreedyStrategy,
+    InteractiveGame, InteractiveGameState, LoserStrategy, NotSorryStrategy, PlayerAction, PlayerId,
+    RandomStrategy, ReverseStrategy, Rules, SidekickStrategy, Simulator, SimulatorConfig, SpaceId,
+    StandardRules, Strategy, StrategyDescription, SurvivorStrategy, TeleporterStrategy,
+    legal_moves,
 };
 
 // ─── Registries ───────────────────────────────────────────────────────
@@ -140,6 +141,17 @@ struct CreateInteractiveConfig {
     /// Omit for the standard contiguous `[0, 1, 2, 3]` mapping.
     #[serde(default)]
     seats: Option<Vec<u8>>,
+}
+
+#[derive(Deserialize)]
+struct LegalMovesQuery {
+    rules: String,
+    /// Board side per player, as in `CreateInteractiveConfig`.
+    #[serde(default)]
+    seats: Option<Vec<u8>>,
+    pawn_positions: Vec<Vec<SpaceId>>,
+    player: PlayerId,
+    card: Card,
 }
 
 #[derive(Serialize)]
@@ -427,6 +439,22 @@ pub fn apply_bot_action(game_id: u32, strategy_name: &str) -> String {
                 state: game.get_full_state(),
             })
         })
+    })
+}
+
+/// Moves `player` could make with `card` on the given board. Lets a player
+/// look at a card in their hand before committing to it.
+#[wasm_bindgen]
+pub fn get_legal_moves(query_json: &str) -> String {
+    to_json_or_error(|| {
+        let q: LegalMovesQuery =
+            serde_json::from_str(query_json).map_err(|e| format!("invalid query: {e}"))?;
+        let rules = make_rules_with_seats(&q.rules, q.seats.as_ref())?;
+        if q.player.0 as usize >= q.pawn_positions.len() {
+            return Err(format!("player {} is not in this game", q.player.0));
+        }
+        let board = BoardState::from_positions(q.pawn_positions);
+        Ok(legal_moves(&*rules, &board, q.player, q.card))
     })
 }
 

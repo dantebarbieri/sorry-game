@@ -17,6 +17,7 @@ interface WasmApi {
 	create_interactive_game: (config_json: string) => string;
 	get_game_state: (game_id: number, viewer: number) => string;
 	apply_action: (game_id: number, action_json: string) => string;
+	get_legal_moves: (query_json: string) => string;
 	apply_bot_action: (game_id: number, strategy_name: string) => string;
 	get_game_history: (game_id: number) => string;
 	destroy_interactive_game: (game_id: number) => string;

@@ -9,12 +9,17 @@
 		gameState: GameStateView | null;
 		viewer: ViewerSeat;
 		busy: boolean;
+		/** The card picked but not yet played. */
+		picked: number | null;
+		/** Ask before playing the picked card, because it can't move. */
+		confirmPlay: boolean;
 		/** Keep the cards face down until this player says they're ready. */
 		covered: boolean;
 		/** Take up space beside the board instead of floating over it. */
 		docked?: boolean;
 		onReveal: () => void;
 		onChoose: (handIndex: number) => void;
+		onConfirm: () => void;
 	}
 
 	const {
@@ -22,10 +27,13 @@
 		gameState,
 		viewer,
 		busy,
+		picked,
+		confirmPlay,
 		covered,
 		docked = false,
 		onReveal,
-		onChoose
+		onChoose,
+		onConfirm
 	}: Props = $props();
 
 	const side = $derived(viewer === null ? 0 : (gameState?.seat_sides?.[viewer] ?? viewer));
@@ -62,16 +70,23 @@
 					type="button"
 					class="card"
 					class:stuck
+					class:picked={picked === i}
+					aria-pressed={picked === i}
 					class:sorry={label === 'Sorry!'}
 					disabled={playable === null || busy}
 					aria-label="Play {label}{stuck ? ' (no move)' : ''}"
-					title={stuck ? "This card can't move anything; playing it ends your move" : undefined}
+					title={stuck ? "This card can't move anything" : undefined}
 					onclick={() => onChoose(i)}
 				>
 					<span class="value">{label}</span>
 					{#if stuck}<span class="note">no move</span>{/if}
 				</button>
 			{/each}
+			{#if confirmPlay && picked !== null}
+				<button type="button" class="confirm" disabled={busy} onclick={onConfirm}>
+					Play {cardLabel(hand[picked])} without moving
+				</button>
+			{/if}
 		{/if}
 	</div>
 {/if}
@@ -146,6 +161,11 @@
 	.card:hover:not(:disabled) {
 		transform: translateY(-3px);
 	}
+	.card.picked {
+		outline: 3px solid #f6c454;
+		outline-offset: 1px;
+		transform: translateY(-3px);
+	}
 	.card:focus-visible {
 		outline: 3px solid #f6c454;
 		outline-offset: 2px;
@@ -154,7 +174,8 @@
 		cursor: default;
 		opacity: 0.6;
 	}
-	.reveal {
+	.reveal,
+	.confirm {
 		padding: 0.6rem 1rem;
 		border-radius: 8px;
 		border: 2px solid var(--accent);

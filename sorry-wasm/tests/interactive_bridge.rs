@@ -5,8 +5,8 @@
 use serde_json::Value;
 use sorry_core::GameHistory;
 use sorry_wasm::{
-    apply_bot_action, create_interactive_game, destroy_interactive_game, get_game_history,
-    get_game_state,
+    apply_action, apply_bot_action, create_interactive_game, destroy_interactive_game,
+    get_game_history, get_game_state, get_legal_moves,
 };
 
 fn parse(s: &str) -> Value {
@@ -104,4 +104,55 @@ fn bridge_reports_errors_as_json() {
             .unwrap()
             .contains("unknown strategy")
     );
+}
+
+#[test]
+fn legal_moves_match_what_the_game_offers_after_choosing() {
+    let config = serde_json::json!({
+        "strategy_names": ["Greedy", "Greedy", "Greedy"],
+        "seats": [0, 2, 3],
+        "seed": 7_u64,
+        "rules": "Standard+Grudges3",
+    })
+    .to_string();
+    let created = parse(&create_interactive_game(&config));
+    assert_ok(&created, "create");
+    let game_id = created["game_id"].as_u64().unwrap() as u32;
+
+    let mut state = created["state"].clone();
+    let mut checked = 0;
+    while state["action_needed"]["type"] != "GameOver" {
+        let needed = state["action_needed"].clone();
+        if needed["type"] == "ChooseCard" {
+            let hand_index = checked % needed["hand"].as_array().unwrap().len();
+            let query = serde_json::json!({
+                "rules": state["rules_name"],
+                "seats": state["seat_sides"],
+                "pawn_positions": state["pawn_positions"],
+                "player": needed["player"],
+                "card": needed["hand"][hand_index],
+            });
+            let preview = parse(&get_legal_moves(&query.to_string()));
+            let action = serde_json::json!({ "type": "ChooseCard", "hand_index": hand_index });
+            let next = parse(&apply_action(game_id, &action.to_string()));
+            assert_ok(&next, "choose");
+            state = next["state"].clone();
+            assert_eq!(preview, state["action_needed"]["legal_moves"]);
+            checked += 1;
+        } else {
+            let next = parse(&apply_bot_action(game_id, "Greedy"));
+            assert_ok(&next, "move");
+            state = next["state"].clone();
+        }
+    }
+    assert!(checked > 20);
+    destroy_interactive_game(game_id);
+}
+
+#[test]
+fn legal_moves_rejects_a_player_outside_the_game() {
+    let query = serde_json::json!({
+        "rules": "Standard", "pawn_positions": [[]], "player": 3, "card": "One",
+    });
+    assert!(parse(&get_legal_moves(&query.to_string()))["error"].is_string());
 }
