@@ -1,6 +1,6 @@
 import type { BoardGeometry } from '#lib/board/geometry.ts';
 import type { GameStateView } from '#lib/board/state.ts';
-import type { PlayerAction } from '#lib/board/actions.ts';
+import type { Move, PlayerAction } from '#lib/board/actions.ts';
 import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
 
 /** A rules name; see `rules-name.ts`. */
@@ -66,6 +66,8 @@ export interface PlayController {
 	isLocalHuman(player: number): boolean;
 
 	commitAction(action: PlayerAction): Promise<void>;
+	/** Play a card from the hand and make its move. */
+	playCard(handIndex: number, mv: Move): Promise<void>;
 	stepBot(): Promise<void>;
 	newGame(setup?: PlaySetup): Promise<void>;
 	/** Convenience — commit a Pass for the given seat, if Pass is legal and
