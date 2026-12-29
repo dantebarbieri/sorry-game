@@ -66,3 +66,30 @@ export async function gameToken(): Promise<string | null> {
 		return null;
 	}
 }
+
+/** The signed-in player's name and game token, for joining without a click.
+ *  Null when signed out, or if accounts hasn't answered within `timeoutMs`. */
+export async function signedInPlayer(
+	base: string,
+	timeoutMs: number
+): Promise<{ name: string; bearer: string | null } | null> {
+	const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs));
+	await Promise.race([probeAccounts(base).then(() => client && settled(client)), deadline]);
+	const account = client?.getState().account;
+	if (!account) return null;
+	return { name: account.name, bearer: await Promise.race([gameToken(), deadline]) };
+}
+
+/** Resolves once the client knows whether someone is signed in. */
+function settled(c: AccountsClient): Promise<void> {
+	return new Promise((resolve) => {
+		const check = () => {
+			const { status } = c.getState();
+			if (status !== 'ready' && status !== 'unavailable') return;
+			unsubscribe();
+			resolve();
+		};
+		const unsubscribe = c.subscribe(check);
+		check();
+	});
+}

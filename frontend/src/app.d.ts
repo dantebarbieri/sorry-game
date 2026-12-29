@@ -4,7 +4,11 @@ declare global {
 		// interface Error {}
 		// interface Locals {}
 		// interface PageData {}
-		// interface PageState {}
+		interface PageState {
+			/** Sent back to a party link by its room: `rejoin` after losing the
+			 *  seat (`watch` for spectators), `failed` if that didn't help. */
+			party?: 'rejoin' | 'watch' | 'failed';
+		}
 		// interface Platform {}
 	}
 }

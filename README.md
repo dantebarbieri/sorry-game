@@ -17,6 +17,7 @@ A web-based [Sorry!](https://en.wikipedia.org/wiki/Sorry!_(game)) board game —
 - **Per-seat viewer** with animated camera rotation to that seat's edge view (500 ms ease).
 - **Replay** (`/replay/{local_ref}`, legacy `/replay?ref=`) — a finished online game's stored replay bundle (participants only for account games; see `docs` in game-accounts `history.md`). The simulator's per-game replay runs a simulated game entirely client-side, steps forward / back / scrubs through every play with animation, auto-play, and a final placement readout. Pure TS reducer, no WASM calls mid-replay.
 - **Play Out variant** — an alternate ruleset that continues after the first finisher so the game resolves full placement order.
+- **Party links** (`/party/{uuid}`) — everyone who opens the same link lands in one online room: the first person creates it (Standard, 4 seats), later ones join it. No account needed.
 - **Holding Grudges variation** — hold a hand of 1–5 cards (3 suggested): draw one, then play any card you hold. A 2 repeats the turn. Combines with Standard or Play Out, locally, online and in the simulator. Unrated.
 
 ### Roadmap

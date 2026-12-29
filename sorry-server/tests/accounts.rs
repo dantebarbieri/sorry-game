@@ -467,6 +467,58 @@ async fn hello(addr: SocketAddr, code: &str, seat_token: &str, access: &str) -> 
     ws
 }
 
+#[tokio::test]
+async fn party_link_returns_an_account_to_its_one_seat() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let party = Uuid::new_v4();
+    let player = |name: &str| {
+        let token = env.fake.issuer.issue(&env.claims(name));
+        env.accounts.verify(&token).unwrap()
+    };
+    let (alice, bob) = (player("Alice"), player("Bob"));
+    let seat = lobby
+        .join_party(party, "ignored".into(), None, Some(&alice))
+        .await
+        .unwrap();
+    let token = seat.token.to_string();
+
+    // Another device: no stored session, same account.
+    let again = lobby
+        .join_party(party, "ignored".into(), None, Some(&alice))
+        .await
+        .unwrap();
+    assert_eq!((again.token.as_str(), again.created), (&*token, false));
+
+    // Signed out in the same browser: no second seat.
+    let err = lobby
+        .join_party(party, "Alice".into(), Some(&token), None)
+        .await
+        .unwrap_err();
+    assert!(err.contains("Sign in"), "got: {err}");
+
+    // Someone else signed in on the same browser gets their own seat.
+    let other = lobby
+        .join_party(party, "ignored".into(), Some(&token), Some(&bob))
+        .await
+        .unwrap();
+    assert_eq!(other.player_index, 1);
+
+    // The link itself is never reported to accounts.
+    let room = lobby.get_room(&seat.code).unwrap();
+    let mut room = room.lock().await;
+    room.set_rules("PlayOut").unwrap();
+    room.configure_slot(2, "Bot:Greedy").unwrap();
+    room.configure_slot(3, "Bot:Sidekick").unwrap();
+    room.start_game().unwrap();
+    assert_eq!(room.ledger, Some(LedgerMode::Casual));
+    drop(room);
+    let entries = env.accounts.client.store().ledger_entries().await.unwrap();
+    let config = &entries[0].1.open.item.config;
+    assert_eq!(config["rules"], "PlayOut");
+    assert!(config.get("party_id").is_none());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hello_binds_seat_and_revocation_closes_with_4401() {
     let env = Env::new().await;
@@ -1225,6 +1277,7 @@ async fn rolled_back_action_stages_no_history() {
         finished_reported: vec![],
         human_actions: 1,
         seat_sides: None,
+        party_id: None,
     };
     let report = build_report(HistoryInput {
         seats: &seats,

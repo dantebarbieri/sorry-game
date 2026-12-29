@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import {
 		createRoom,
 		joinRoom,
@@ -11,7 +12,14 @@
 		type JoinRoomResponse,
 		type SpectateRoomResponse
 	} from '#lib/play/rest-client.ts';
-	import type { OnlineController, OnlineRole } from '#lib/play/online-controller.svelte.ts';
+	import type { OnlineController, PartyOptions } from '#lib/play/online-controller.svelte.ts';
+	import {
+		clearSession,
+		loadSession,
+		savePlayerName,
+		saveSession,
+		type Session
+	} from '#lib/play/session.ts';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
 	import RulesPicker from './RulesPicker.svelte';
@@ -24,23 +32,15 @@
 		controller: OnlineController;
 		/** Room from a `/rooms/{code}` link; joined once signed in. */
 		initialRoom?: string | null;
+		/** Whether the player is looking at the online game. */
+		active?: () => boolean;
 		/** Emitted once we have a session and the WS is connected. */
 		onConnected: () => void;
 	}
 
-	const { controller, initialRoom = null, onConnected }: Props = $props();
+	const { controller, initialRoom = null, active = () => true, onConnected }: Props = $props();
 
 	const theme = useTheme();
-
-	const SESSION_KEY = 'sorry:online-session';
-	type Session = {
-		baseUrl: string;
-		code: string;
-		token: string;
-		role: OnlineRole;
-		/** Seat index for players, spectator index for spectators. */
-		index: number;
-	};
 
 	let mode = $state<'landing' | 'creating' | 'joining' | 'spectating' | 'connected'>('landing');
 	let baseUrl = $state(DEFAULT_SERVER_URL);
@@ -176,43 +176,35 @@
 				stored.code,
 				stored.token,
 				stored.index,
-				stored.role
+				stored.role,
+				partyOptions(stored)
 			);
 			mode = 'connected';
 			onConnected();
 		}
 	});
 
-	function loadSession(): Session | null {
-		if (typeof sessionStorage === 'undefined') return null;
-		const raw = sessionStorage.getItem(SESSION_KEY);
-		if (!raw) return null;
-		try {
-			const parsed = JSON.parse(raw) as Partial<Session> & { playerIndex?: number };
-			// Back-compat: previous versions stored { playerIndex } without role.
-			if (!parsed.role) {
-				return {
-					baseUrl: parsed.baseUrl ?? DEFAULT_SERVER_URL,
-					code: parsed.code ?? '',
-					token: parsed.token ?? '',
-					role: 'player',
-					index: parsed.playerIndex ?? parsed.index ?? 0
-				};
+	function partyOptions({ party, role }: Session): PartyOptions | undefined {
+		if (!party) return undefined;
+		let retried = party.retried ?? false;
+		return {
+			party,
+			active,
+			onSeated: () => {
+				const stored = loadSession();
+				if (retried && stored?.party) {
+					saveSession({ ...stored, party: { ...stored.party, retried: false } });
+				}
+				retried = false;
+			},
+			onSeatLost: () => {
+				const next = retried ? 'failed' : role === 'spectator' ? 'watch' : 'rejoin';
+				void goto(`/party/${party.id}#name=${encodeURIComponent(party.name)}`, {
+					replaceState: true,
+					state: { party: next }
+				});
 			}
-			return parsed as Session;
-		} catch {
-			return null;
-		}
-	}
-
-	function saveSession(session: Session) {
-		if (typeof sessionStorage === 'undefined') return;
-		sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-	}
-
-	function clearSession() {
-		if (typeof sessionStorage === 'undefined') return;
-		sessionStorage.removeItem(SESSION_KEY);
+		};
 	}
 
 	async function doCreate() {
@@ -236,6 +228,7 @@
 				index: res.player_index
 			};
 			saveSession(session);
+			savePlayerName(playerName);
 			await controller.connect(baseUrl, res.room_code, res.session_token, res.player_index, 'player');
 			mode = 'connected';
 			onConnected();
@@ -269,6 +262,7 @@
 				index: res.player_index
 			};
 			saveSession(session);
+			savePlayerName(playerName);
 			await controller.connect(baseUrl, code, res.session_token, res.player_index, 'player');
 			mode = 'connected';
 			onConnected();
@@ -301,6 +295,7 @@
 				index: res.spectator_index
 			};
 			saveSession(session);
+			savePlayerName(playerName);
 			await controller.connect(baseUrl, code, res.session_token, res.spectator_index, 'spectator');
 			mode = 'connected';
 			onConnected();

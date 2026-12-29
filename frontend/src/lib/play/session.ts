@@ -1,6 +1,27 @@
+import type { OnlineRole } from './online-controller.svelte';
+import { DEFAULT_SERVER_URL } from './rest-client.ts';
 import type { PlaySetup } from './types';
 
 const SETUP_KEY = 'sorry:last-setup';
+const SESSION_KEY = 'sorry:online-session';
+const PLAYER_NAME_KEY = 'sorry:player-name';
+
+/** This tab's place in an online room. */
+export type Session = {
+	baseUrl: string;
+	code: string;
+	token: string;
+	role: OnlineRole;
+	/** Seat index for players, spectator index for spectators. */
+	index: number;
+	/** Set when a party link led here, to get back in if the seat is lost. */
+	party?: {
+		id: string;
+		name: string;
+		/** Already rejoined once without reaching the room since. */
+		retried?: boolean;
+	};
+};
 
 export function loadSetup(): PlaySetup | null {
 	if (typeof sessionStorage === 'undefined') return null;
@@ -31,4 +52,47 @@ export function loadSetup(): PlaySetup | null {
 export function saveSetup(setup: PlaySetup) {
 	if (typeof sessionStorage === 'undefined') return;
 	sessionStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+}
+
+export function loadSession(): Session | null {
+	if (typeof sessionStorage === 'undefined') return null;
+	const raw = sessionStorage.getItem(SESSION_KEY);
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(raw) as Partial<Session> & { playerIndex?: number };
+		// Back-compat: previous versions stored { playerIndex } without role.
+		if (!parsed.role) {
+			return {
+				baseUrl: parsed.baseUrl ?? DEFAULT_SERVER_URL,
+				code: parsed.code ?? '',
+				token: parsed.token ?? '',
+				role: 'player',
+				index: parsed.playerIndex ?? parsed.index ?? 0
+			};
+		}
+		return parsed as Session;
+	} catch {
+		return null;
+	}
+}
+
+export function saveSession(session: Session) {
+	if (typeof sessionStorage === 'undefined') return;
+	sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+}
+
+export function clearSession() {
+	if (typeof sessionStorage === 'undefined') return;
+	sessionStorage.removeItem(SESSION_KEY);
+}
+
+/** The name this browser last played online with. */
+export function loadPlayerName(): string {
+	if (typeof localStorage === 'undefined') return '';
+	return localStorage.getItem(PLAYER_NAME_KEY) ?? '';
+}
+
+export function savePlayerName(name: string) {
+	if (typeof localStorage === 'undefined') return;
+	localStorage.setItem(PLAYER_NAME_KEY, name.trim());
 }

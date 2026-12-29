@@ -20,6 +20,10 @@ use crate::strategies::{available_rules, available_strategies, make_rules, make_
 const LOBBY_IDLE_TIMEOUT_SECS: u64 = 30 * 60;
 const BROADCAST_CAPACITY: usize = 256;
 const DEFAULT_TURN_TIMER_SECS: u64 = 60;
+/// How long a disconnected player keeps their lobby seat. Longer in a
+/// party, where people wait with their phone locked or in another app.
+const LOBBY_SEAT_GRACE: Duration = Duration::from_secs(60);
+const PARTY_SEAT_GRACE: Duration = Duration::from_secs(10 * 60);
 
 /// Error string for a commit refused because the server is quiesced for a
 /// deploy. Callers turn it into `ServerMessage::Paused` and retry.
@@ -50,6 +54,8 @@ pub struct PlayerSlot {
     pub disconnected_at: Option<Instant>,
     /// Accounts identity of a signed-in human (accounts mode only).
     pub account: Option<SlotAccount>,
+    /// The seat's newest socket; see [`Room::open_connection`].
+    pub connection: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +73,7 @@ impl PlayerSlot {
             connected: false,
             disconnected_at: None,
             account: None,
+            connection: 0,
         }
     }
 }
@@ -125,6 +132,9 @@ pub struct Room {
     pub turn_rev: u64,
     /// Set for rooms created by accounts matchmaking (§10.2).
     pub queue: Option<crate::queue::QueueInfo>,
+    /// Party link that opened this room.
+    pub party_id: Option<Uuid>,
+    last_connection: u64,
     /// Disconnect grace before a rated forfeit; [`accounts::FORFEIT_GRACE`]
     /// outside tests.
     pub forfeit_grace: Duration,
@@ -155,6 +165,7 @@ impl Room {
             connected: false,
             disconnected_at: None,
             account: None,
+            connection: 0,
         });
         for _ in 1..num_players {
             players.push(PlayerSlot::empty());
@@ -189,6 +200,8 @@ impl Room {
             finished_reported: Vec::new(),
             turn_rev: 0,
             queue: None,
+            party_id: None,
+            last_connection: 0,
             forfeit_grace: accounts::FORFEIT_GRACE,
             penalties_up_since: None,
             penalties_down: false,
@@ -253,6 +266,7 @@ impl Room {
                     connected: false,
                     disconnected_at: None,
                     account: None,
+                    connection: 0,
                 };
             }
             _ => return Err(format!("Unknown player type: {player_type}")),
@@ -373,6 +387,47 @@ impl Room {
             }
         }
         false
+    }
+
+    /// Note a new socket for `slot` and return its id.
+    pub fn open_connection(&mut self, slot: usize) -> u64 {
+        self.last_connection += 1;
+        self.players[slot].connection = self.last_connection;
+        self.last_connection
+    }
+
+    /// A party player already reconnected on a newer socket, so losing this
+    /// one doesn't make them absent. A phone's old socket can linger here
+    /// long after it woke up and opened another.
+    pub fn connection_replaced(&self, slot: usize, connection: u64) -> bool {
+        self.party_id.is_some()
+            && self
+                .players
+                .get(slot)
+                .is_none_or(|p| p.connection != connection)
+    }
+
+    /// The host dropped at least `timeout` ago and hasn't come back.
+    pub fn host_away_for(&self, timeout: Duration) -> bool {
+        self.players[self.creator]
+            .disconnected_at
+            .is_some_and(|at| at.elapsed() >= timeout)
+    }
+
+    pub fn lobby_seat_grace(&self) -> Duration {
+        if self.party_id.is_some() {
+            PARTY_SEAT_GRACE
+        } else {
+            LOBBY_SEAT_GRACE
+        }
+    }
+
+    /// Show a party's lobby who is here now; the host may need to replace
+    /// someone who is away.
+    pub fn broadcast_party_lobby(&self) {
+        if self.party_id.is_some() && self.phase == RoomPhase::Lobby {
+            self.broadcast_lobby_state();
+        }
     }
 
     /// Reclaim human slots whose occupant has been disconnected longer than
@@ -507,7 +562,12 @@ impl Room {
                     &self.code,
                     seats,
                     self.turn_timer_secs,
-                    serde_json::to_value(&config).unwrap_or_default(),
+                    // The party link is a way into the room; keep it here.
+                    serde_json::to_value(GameConfig {
+                        party_id: None,
+                        ..config.clone()
+                    })
+                    .unwrap_or_default(),
                 )))],
                 None => Vec::new(),
             };
@@ -605,6 +665,7 @@ impl Room {
             finished_reported: self.finished_reported.clone(),
             human_actions: self.human_actions,
             seat_sides: None,
+            party_id: self.party_id,
         }
     }
 
@@ -1559,6 +1620,7 @@ impl Room {
             connected: spec.connected,
             disconnected_at: spec.disconnected_at,
             account: spec.account,
+            connection: 0,
         };
         self.touch();
         Ok(new_slot)

@@ -19,6 +19,16 @@ export interface JoinRoomResponse {
 	player_index: number;
 }
 
+export interface PartyJoinRequest {
+	player_name: string;
+	/** Session this browser already has, to return to its seat. */
+	session_token?: string;
+}
+export interface PartyJoinResponse extends JoinRoomResponse {
+	room_code: string;
+	created: boolean;
+}
+
 export interface SpectateRoomRequest {
 	player_name: string;
 }
@@ -85,6 +95,18 @@ export const DEFAULT_SERVER_URL =
 				? window.location.origin
 				: 'http://localhost:8080';
 
+/** The server answered with an error; `body` is its text. */
+export class ApiError extends Error {
+	readonly status: number;
+	readonly body: string;
+
+	constructor(message: string, status: number, body: string) {
+		super(message);
+		this.status = status;
+		this.body = body;
+	}
+}
+
 async function rpc<T>(
 	method: string,
 	path: string,
@@ -109,7 +131,7 @@ async function rpc<T>(
 	}
 	if (!res.ok) {
 		const text = await res.text().catch(() => '');
-		throw new Error(`${method} ${path} → ${res.status} ${text}`);
+		throw new ApiError(`${method} ${path} → ${res.status} ${text}`, res.status, text);
 	}
 	return (await res.json()) as T;
 }
@@ -122,6 +144,16 @@ export function createRoom(req: CreateRoomRequest, base?: string, bearer?: strin
 
 export function joinRoom(code: string, req: JoinRoomRequest, base?: string, bearer?: string | null) {
 	return rpc<JoinRoomResponse>('POST', `/api/rooms/${code}/join`, req, base, bearer);
+}
+
+/** Open a party link: creates its room, or joins the one it already has. */
+export function joinParty(id: string, req: PartyJoinRequest, base?: string, bearer?: string | null) {
+	return rpc<PartyJoinResponse>('POST', `/api/party/${id}`, req, base, bearer);
+}
+
+/** The party's current room (404 when there is none). */
+export function partyInfo(id: string, base?: string) {
+	return rpc<RoomInfoResponse>('GET', `/api/party/${id}`, undefined, base);
 }
 
 export function spectateRoom(

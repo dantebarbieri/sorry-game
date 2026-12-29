@@ -14,7 +14,6 @@ use crate::messages::{ClientMessage, ServerMessage};
 use crate::room::{BroadcastTarget, PAUSED, RoomPhase, SharedRoom};
 use crate::store::PAUSED_RETRY_MS;
 
-const DISCONNECT_AUTO_KICK_SECS: u64 = 60;
 const SPECTATOR_AUTO_KICK_SECS: u64 = 300;
 const HOST_AUTO_PROMOTE_SECS: u64 = 10;
 const BOT_TURN_DELAY_MS: u64 = 500;
@@ -98,11 +97,19 @@ pub async fn handle_player_ws(
         }
     }
 
-    let mut broadcast_rx = {
+    let (connection, mut broadcast_rx) = {
         let mut room_guard = room.lock().await;
+        let connection = room_guard.open_connection(player_index);
         room_guard.players[player_index].connected = true;
         room_guard.players[player_index].disconnected_at = None;
         room_guard.touch();
+        // Everyone in a party may have been away when the host left.
+        if room_guard.party_id.is_some()
+            && room_guard.phase == RoomPhase::Lobby
+            && room_guard.host_away_for(Duration::from_secs(HOST_AUTO_PROMOTE_SECS))
+        {
+            room_guard.auto_promote_host();
+        }
 
         let initial = match room_guard.phase {
             RoomPhase::Lobby | RoomPhase::GameOver => ServerMessage::RoomState {
@@ -128,8 +135,9 @@ pub async fn handle_player_ws(
                 ));
             }
         }
+        room_guard.broadcast_party_lobby();
 
-        room_guard.broadcast_tx.subscribe()
+        (connection, room_guard.broadcast_tx.subscribe())
     };
 
     // Tracks whether this socket is now servicing a spectator session
@@ -259,6 +267,9 @@ pub async fn handle_player_ws(
         schedule_spectator_cleanup(state.clone(), room.clone());
     } else {
         let mut room_guard = room.lock().await;
+        if room_guard.connection_replaced(player_index, connection) {
+            return;
+        }
         room_guard.players[player_index].connected = false;
         room_guard.players[player_index].disconnected_at = Some(Instant::now());
         room_guard.touch();
@@ -271,6 +282,8 @@ pub async fn handle_player_ws(
                 ));
             }
         }
+        room_guard.broadcast_party_lobby();
+        let seat_grace = room_guard.lobby_seat_grace();
 
         if player_index == room_guard.creator {
             let room_clone = room.clone();
@@ -286,10 +299,9 @@ pub async fn handle_player_ws(
         let room_clone = room.clone();
         let state_ref = state.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(DISCONNECT_AUTO_KICK_SECS)).await;
+            tokio::time::sleep(seat_grace).await;
             let mut room_guard = room_clone.lock().await;
-            let kicked =
-                room_guard.auto_kick_disconnected(Duration::from_secs(DISCONNECT_AUTO_KICK_SECS));
+            let kicked = room_guard.auto_kick_disconnected(seat_grace);
             for (_, token) in &kicked {
                 if let Some(t) = token {
                     state_ref.lobby.sessions.remove(t);

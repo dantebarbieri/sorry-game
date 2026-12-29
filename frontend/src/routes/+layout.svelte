@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { boardView, type BoardViewMode } from '#lib/board/view-mode.svelte.ts';
+	import { ALL_GAMES_URL } from '#lib/links.ts';
 	import AccountHeader from '#lib/components/AccountHeader.svelte';
 	import { accounts } from '#lib/play/accounts.svelte.ts';
 	import { installLocalHistory, watchAccount } from '#lib/play/local-history.svelte.ts';
@@ -69,6 +70,7 @@
 					{link.label}
 				</a>
 			{/each}
+			<a href={ALL_GAMES_URL}>All games</a>
 		</nav>
 		<div class="skin-segmented" role="group" aria-label="Board view">
 			{#each boardOptions as opt (opt.mode)}

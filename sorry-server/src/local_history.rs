@@ -249,6 +249,7 @@ pub fn verify(
         finished_reported: vec![],
         human_actions,
         seat_sides: Some(sides.clone()),
+        party_id: None,
     };
 
     let meta = sorry_core::ReplayMeta {

@@ -137,7 +137,13 @@ export interface WsClientOptions {
 	helloToken?: () => Promise<string | null>;
 	/** Socket closed for an auth reason ({@link isAuthClose}); no reconnect. */
 	onAuthClose?: (code: number, reason: string) => void;
+	/** A connection attempt closed before it opened: offline, or the server
+	 *  no longer knows this session (browsers don't say which). */
+	onConnectFailed?: () => void;
 }
+
+/** How long a socket has to answer after {@link RoomWsClient.wake}. */
+export const WAKE_TIMEOUT_MS = 5000;
 
 /** Thin WebSocket wrapper with exponential-backoff reconnect + heartbeat. */
 export class RoomWsClient {
@@ -151,6 +157,9 @@ export class RoomWsClient {
 	#disposed = false;
 	#helloToken: WsClientOptions['helloToken'];
 	#onAuthClose: WsClientOptions['onAuthClose'];
+	#onConnectFailed: WsClientOptions['onConnectFailed'];
+	#retry: ReturnType<typeof setTimeout> | null = null;
+	#wakeCheck: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(opts: WsClientOptions) {
 		this.#url = opts.url;
@@ -159,14 +168,18 @@ export class RoomWsClient {
 		this.#heartbeatMs = opts.heartbeatMs ?? 15_000;
 		this.#helloToken = opts.helloToken;
 		this.#onAuthClose = opts.onAuthClose;
+		this.#onConnectFailed = opts.onConnectFailed;
 	}
 
 	connect() {
 		if (this.#disposed) return;
+		this.#retry = null;
 		this.#onStatus?.('connecting');
 		const sock = new WebSocket(this.#url);
 		this.#sock = sock;
+		let opened = false;
 		sock.onopen = async () => {
+			opened = true;
 			if (this.#helloToken) {
 				const token = await this.#helloToken().catch(() => null);
 				if (sock.readyState !== WebSocket.OPEN) return;
@@ -177,6 +190,7 @@ export class RoomWsClient {
 			this.#startHeartbeat();
 		};
 		sock.onmessage = (ev) => {
+			this.#clearWakeCheck();
 			try {
 				const msg = JSON.parse(ev.data as string) as ServerMessage;
 				this.#onMessage(msg);
@@ -187,6 +201,7 @@ export class RoomWsClient {
 		sock.onerror = () => this.#onStatus?.('error');
 		sock.onclose = (ev) => {
 			this.#stopHeartbeat();
+			this.#clearWakeCheck();
 			this.#sock = null;
 			this.#onStatus?.('closed');
 			if (!this.#disposed && isAuthClose(ev.code)) {
@@ -195,9 +210,31 @@ export class RoomWsClient {
 			} else if (!this.#disposed) {
 				const delay = reconnectDelayMs(ev.code, this.#reconnectAttempt);
 				if (ev.code !== CLOSE_SERVICE_RESTART) this.#reconnectAttempt++;
-				setTimeout(() => this.connect(), delay);
+				this.#retry = setTimeout(() => this.connect(), delay);
+				if (!opened) this.#onConnectFailed?.();
 			}
 		};
+	}
+
+	/** The page is back in use: reconnect now rather than after the backoff,
+	 *  and replace a socket that died or hung while the page was away. */
+	wake() {
+		if (this.#disposed) return;
+		if (!this.#sock) {
+			if (this.#retry) clearTimeout(this.#retry);
+			this.#reconnectAttempt = 0;
+			this.connect();
+		} else if (!this.#wakeCheck) {
+			const sock = this.#sock;
+			if (sock.readyState === WebSocket.OPEN) this.send({ type: 'Ping' });
+			this.#wakeCheck = setTimeout(() => {
+				this.#wakeCheck = null;
+				sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
+				sock.close();
+				this.#stopHeartbeat();
+				this.connect();
+			}, WAKE_TIMEOUT_MS);
+		}
 	}
 
 	send(msg: ClientMessage) {
@@ -211,8 +248,14 @@ export class RoomWsClient {
 	dispose() {
 		this.#disposed = true;
 		this.#stopHeartbeat();
+		this.#clearWakeCheck();
 		this.#sock?.close();
 		this.#sock = null;
+	}
+
+	#clearWakeCheck() {
+		if (this.#wakeCheck) clearTimeout(this.#wakeCheck);
+		this.#wakeCheck = null;
 	}
 
 	#startHeartbeat() {
