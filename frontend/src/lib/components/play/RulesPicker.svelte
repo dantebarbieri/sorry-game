@@ -32,15 +32,15 @@
 	</select>
 </label>
 <label>
-	Holding Grudges
+	Hand Size
 	<select
 		value={parts.handSize}
 		onchange={(e) => onChange(rulesName({ ...parts, handSize: Number(e.currentTarget.value) }))}
 	>
-		<option value={0}>Off</option>
+		<option value={0}>None</option>
 		{#each sizes as n (n)}
 			<option value={n}>
-				Hold {n}
+				{n}
 				{n === 1 ? 'card' : 'cards'}{n === SUGGESTED_HAND_SIZE ? ' (suggested)' : ''}
 			</option>
 		{/each}

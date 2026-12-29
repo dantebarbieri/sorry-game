@@ -274,4 +274,35 @@ describe('Holding Grudges', () => {
 		expect(chosen.deck_remaining).toBe(32);
 		expect(chosen.drawn_card).toBe('One');
 	});
+
+	it("tracks every player's hand", () => {
+		const geometry = stubGeometry(2);
+		const start = initialReplayState(
+			historyShell({
+				num_players: 2,
+				rules_name: 'Standard+Grudges2',
+				initial_deck_order: ['Five', 'Four', 'Three', 'Two', 'One']
+			}),
+			geometry
+		);
+		// Dealt from the end of the deck.
+		expect(start.hands).toEqual([
+			['One', 'Two'],
+			['Three', 'Four']
+		]);
+		const drawn = applyHistoryAction(start, 0, { type: 'Draw', card: 'Five' }, geometry);
+		expect(drawn.hands[0]).toEqual(['One', 'Two', 'Five']);
+		const chosen = applyHistoryAction(
+			drawn,
+			0,
+			{ type: 'ChooseCard', hand_index: 1, card: 'Two' },
+			geometry
+		);
+		expect(chosen.hands).toEqual([
+			['One', 'Five'],
+			['Three', 'Four']
+		]);
+		expect(chosen.last_choice).toEqual({ player: 0, hand_index: 1, card: 'Two' });
+		expect(start.hands[0]).toEqual(['One', 'Two']);
+	});
 });
