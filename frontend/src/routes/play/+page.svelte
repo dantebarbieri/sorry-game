@@ -28,10 +28,10 @@
 	import ActiveTurnCard from '#lib/components/play/ActiveTurnCard.svelte';
 
 	const theme = useTheme();
-	const phone = new MediaQuery('(max-width: 640px), (max-height: 500px)');
-	/** Keep the turn card and hand off the board: always in 2D, and on phones,
-	 *  where there's no spare room around the 3D board. */
-	const docked = $derived(boardView.mode === '2d' || phone.current);
+	const narrow = new MediaQuery('(max-width: 959px), (max-height: 500px)');
+	/** Keep the turn card and hand off the board: always in 2D, and on small
+	 *  screens, where there's no spare room around the 3D board. */
+	const docked = $derived(boardView.mode === '2d' || narrow.current);
 	const local = new LocalController(submitLocalGame);
 	const online = new OnlineController();
 
@@ -47,6 +47,7 @@
 	let lastAnnouncement = $state('');
 	let selectedPawn = $state<{ player: number; pawn: number } | null>(null);
 	let pendingLeg1 = $state<SplitLeg | null>(null);
+	let pendingTarget = $state<number | null>(null);
 	let localNewGameRequested = $state(false);
 	/** Pass-and-play: whether the current viewer has uncovered their hand. */
 	let handShown = $state(false);
@@ -268,6 +269,7 @@
 				onAnnouncement={(text) => (lastAnnouncement = text)}
 				bind:pendingLeg1
 				bind:selectedPawn
+				bind:pendingTarget
 			/>
 			<div class="side">
 				<ActiveTurnCard
@@ -277,6 +279,7 @@
 					stepping={activeController.stepping}
 					changeable={activeController.pickedIndex !== null}
 					{confirmPlay}
+					choosingPawn={pendingTarget !== null}
 					{pendingLeg1}
 					{docked}
 				/>

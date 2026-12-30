@@ -14,12 +14,14 @@
 		changeable?: boolean;
 		/** The picked card can't move; waiting for the player to confirm it. */
 		confirmPlay?: boolean;
+		/** Several pawns can reach the tapped space; waiting for one. */
+		choosingPawn?: boolean;
 		pendingLeg1: SplitLeg | null;
 		/** Take up space beside the board instead of floating over it. */
 		docked?: boolean;
 	}
 
-	const { skin, gameState, viewer, stepping, changeable = false, confirmPlay = false, pendingLeg1, docked = false }: Props = $props();
+	const { skin, gameState, viewer, stepping, changeable = false, confirmPlay = false, choosingPawn = false, pendingLeg1, docked = false }: Props = $props();
 
 	function sideOf(p: number): number {
 		return gameState?.seat_sides?.[p] ?? p;
@@ -39,8 +41,10 @@
 		const isYou = viewer !== null && s.current_player === viewer;
 
 		if (an.type === 'ChooseMove') {
-			const status = pendingLeg1
-				? `Split 7 — pick leg 2`
+			const status = choosingPawn
+				? 'Tap the pawn to move there'
+				: pendingLeg1
+				? `Split 7 — move another pawn ${7 - pendingLeg1.steps}`
 				: isYou
 					? confirmPlay
 						? "This card can't move"
