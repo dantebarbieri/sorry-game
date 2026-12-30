@@ -4,6 +4,7 @@
 	import { boardView, type BoardViewMode } from '#lib/board/view-mode.svelte.ts';
 	import { ALL_GAMES_URL } from '#lib/links.ts';
 	import AccountHeader from '#lib/components/AccountHeader.svelte';
+	import HistoryPrompt from '#lib/components/HistoryPrompt.svelte';
 	import { accounts } from '#lib/play/accounts.svelte.ts';
 	import { installLocalHistory, watchAccount } from '#lib/play/local-history.svelte.ts';
 	import {
@@ -99,6 +100,7 @@
 			{/each}
 		</div>
 		<AccountHeader />
+		<HistoryPrompt />
 	</header>
 
 	<main>

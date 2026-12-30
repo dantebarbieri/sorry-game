@@ -56,8 +56,10 @@ function setup(opts: {
 	kind?: string;
 	responses?: (number | 'network')[];
 	accountId?: string;
+	accountsOff?: boolean;
+	storage?: MemStorage;
 }) {
-	const storage = new MemStorage();
+	const storage = opts.storage ?? new MemStorage();
 	const responses = [...(opts.responses ?? [])];
 	const fetch = vi.fn(async (_url: string, _init?: RequestInit) => {
 		const r = responses.shift() ?? 200;
@@ -80,6 +82,7 @@ function setup(opts: {
 		base: 'http://game',
 		now: () => now,
 		signedIn: () => signedIn,
+		accountsOff: () => opts.accountsOff ?? false,
 		onSaved: (_id, url) => saved.push(url)
 	});
 	return {
@@ -89,7 +92,16 @@ function setup(opts: {
 		queue,
 		saved,
 		advance: (ms: number) => (now += ms),
-		signOut: () => (signedIn = null)
+		signOut: () => (signedIn = null),
+		/** A state update from the accounts client. */
+		connect: (status = 'ready', id = who.accountId, kind = who.kind) => {
+			signedIn = { accountId: id, kind, token };
+			return queue.observe({ status, account: { id, kind } });
+		},
+		disconnect: () => {
+			signedIn = null;
+			return queue.observe({ status: 'unavailable', account: null });
+		}
 	};
 }
 
@@ -144,9 +156,9 @@ describe('LocalHistoryQueue', () => {
 		expect((init!.headers as Record<string, string>).authorization).toBe('Bearer tok');
 	});
 
-	it('does not queue for guests, logged-out players or pass-and-play', () => {
+	it('does not queue for guests, pass-and-play or with accounts off', () => {
 		expect(setup({ kind: 'guest' }).queue.enqueue(buildSubmission(game('g')))).toBe(false);
-		const out = setup({});
+		const out = setup({ accountsOff: true });
 		out.signOut();
 		expect(out.queue.enqueue(buildSubmission(game('g')))).toBe(false);
 		expect(setup({}).queue.enqueue(null)).toBe(false);
@@ -221,10 +233,140 @@ describe('LocalHistoryQueue', () => {
 			fetch: t.fetch as unknown as typeof fetch,
 			base: 'http://game',
 			now: () => 0,
-			signedIn: () => ({ accountId: 'someone-else', kind: 'full', token: async () => 'x' })
+			signedIn: () => ({ accountId: 'someone-else', kind: 'full', token: async () => 'x' }),
+			accountsOff: () => false
 		});
 		await other.flush(true);
 		expect(t.fetch).not.toHaveBeenCalled();
 		expect(t.queue.list()).toHaveLength(1);
+	});
+});
+
+describe('connecting after a game', () => {
+	const sentIds = (t: ReturnType<typeof setup>) =>
+		t.fetch.mock.calls.map(([, init]) => JSON.parse(init!.body as string).client_game_id);
+
+	it('sends a game finished while disconnected, once', async () => {
+		const t = setup({});
+		await t.connect();
+		await t.disconnect();
+		expect(t.queue.enqueue(buildSubmission(game('g')))).toBe(true);
+		const { body } = t.queue.list()[0];
+		expect(t.queue.unclaimed()).toEqual([]);
+		await t.queue.flush(true);
+		expect(t.fetch).not.toHaveBeenCalled();
+		await t.connect();
+		await t.connect();
+		expect(t.fetch).toHaveBeenCalledTimes(1);
+		expect(t.fetch.mock.calls[0][1]!.body).toBe(body);
+		expect(t.queue.list()).toEqual([]);
+	});
+
+	it('sends again when the same account reconnects, ignoring backoff', async () => {
+		const t = setup({ responses: [401, 401] });
+		await t.connect();
+		await t.connect('unavailable');
+		t.queue.enqueue(buildSubmission(game('g')));
+		await t.queue.flush();
+		expect(t.queue.isWaiting('g')).toBe(true);
+		await t.connect();
+		expect(t.saved).toEqual(['/replay/ref']);
+		const bodies = t.fetch.mock.calls.map(([, init]) => init!.body);
+		expect(new Set(bodies).size).toBe(1);
+	});
+
+	it('only sends on the change to ready, not on every update', async () => {
+		const t = setup({ responses: Array(10).fill(500) });
+		t.queue.enqueue(buildSubmission(game('g')));
+		await t.connect();
+		await t.connect();
+		await t.connect();
+		expect(t.fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it('keeps a disconnected game for the last connected account', async () => {
+		const t = setup({});
+		await t.connect();
+		await t.disconnect();
+		t.queue.enqueue(buildSubmission(game('g')));
+		expect(t.queue.isWaiting('g')).toBe(true);
+		await t.connect('ready', 'someone-else');
+		expect(t.fetch).not.toHaveBeenCalled();
+		await t.connect();
+		expect(sentIds(t)).toEqual(['g']);
+	});
+
+	it('keeps unclaimed games past a guest, and sends once a full account accepts', async () => {
+		const t = setup({});
+		await t.disconnect();
+		t.queue.enqueue(buildSubmission(game('g')));
+		const { body } = t.queue.list()[0];
+		await t.connect('ready', 'guest', 'guest');
+		await t.queue.claim(['g']);
+		await t.connect();
+		await t.queue.flush(true);
+		expect(t.fetch).not.toHaveBeenCalled();
+		expect(t.queue.unclaimed()).toEqual(['g']);
+		expect(t.queue.isWaiting('g')).toBe(false);
+		await t.queue.claim(['g']);
+		expect(t.fetch).toHaveBeenCalledTimes(1);
+		expect(t.fetch.mock.calls[0][1]!.body).toBe(body);
+		expect(t.queue.list()).toEqual([]);
+	});
+
+	it('removes only the unclaimed games that were declined', async () => {
+		const t = setup({});
+		await t.disconnect();
+		t.queue.enqueue(buildSubmission(game('declined')));
+		t.queue.enqueue(buildSubmission(game('later')));
+		await t.connect();
+		await t.disconnect();
+		t.queue.enqueue(buildSubmission(game('owned')));
+		t.queue.discard(['declined', 'owned']);
+		expect(t.queue.list().map((q) => q.id)).toEqual(['later', 'owned']);
+		await t.connect();
+		expect(sentIds(t)).toEqual(['owned']);
+	});
+
+	it('forgets the last account when a guest connects', async () => {
+		const t = setup({});
+		await t.connect();
+		await t.connect('ready', 'guest', 'guest');
+		await t.disconnect();
+		t.queue.enqueue(buildSubmission(game('g')));
+		expect(t.queue.list()[0].account_id).toBeNull();
+	});
+
+	it('remembers a guest who becomes a full account with the same id', async () => {
+		const t = setup({});
+		await t.connect('ready', 'acct', 'guest');
+		await t.connect('ready', 'acct', 'full');
+		await t.disconnect();
+		t.queue.enqueue(buildSubmission(game('g')));
+		expect(t.queue.isWaiting('g')).toBe(true);
+	});
+
+	it('flushes again when the account connects during a flush', async () => {
+		const t = setup({});
+		t.queue.enqueue(buildSubmission(game('g')));
+		let answer!: (r: Response) => void;
+		t.fetch.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+		const running = t.queue.flush();
+		await vi.waitFor(() => expect(t.fetch).toHaveBeenCalledTimes(1));
+		void t.connect();
+		answer(new Response('{}', { status: 500 }));
+		await running;
+		expect(t.fetch).toHaveBeenCalledTimes(2);
+		expect(t.queue.list()).toEqual([]);
+	});
+
+	it('sends games queued by earlier versions', async () => {
+		const storage = new MemStorage();
+		const body = JSON.stringify(buildSubmission(game('g')));
+		const old = { id: 'g', account_id: 'acct', body, queued_at: 0, attempts: 3, next_at: 1e9 };
+		storage.setItem(KEY_PREFIX + 'g', JSON.stringify(old));
+		const t = setup({ storage });
+		await t.connect();
+		expect(t.fetch.mock.calls[0][1]!.body).toBe(body);
 	});
 });

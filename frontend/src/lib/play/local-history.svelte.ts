@@ -10,12 +10,26 @@ import {
 } from './local-history.ts';
 
 let saved = $state.raw<{ id: string; url: string } | null>(null);
+let waiting = $state(false);
+let status = $state<string | null>(null);
+let unclaimed = $state.raw<string[]>([]);
+/** The latest finished local game, if it's one that gets recorded. */
+let latestId: string | null = null;
 
 export const localHistory = {
-	/** The latest local game the server confirmed, for the quiet
+	/** The latest local game, once the server confirmed it, for the quiet
 	 *  "Saved to your history" link. */
 	get saved() {
 		return saved;
+	},
+	/** Whether the latest local game is queued for an account that isn't
+	 *  connected. */
+	get waiting() {
+		return waiting && status !== 'ready' && status !== 'connecting';
+	},
+	/** Unclaimed games to ask the connected full account about. */
+	get unclaimed() {
+		return unclaimed;
 	}
 };
 
@@ -41,7 +55,10 @@ function getQueue(): LocalHistoryQueue | null {
 			base: DEFAULT_SERVER_URL,
 			now: () => Date.now(),
 			signedIn,
-			onSaved: (id, url) => (saved = { id, url })
+			accountsOff: () => accounts.off,
+			onSaved: (id, url) => {
+				if (id === latestId) saved = { id, url };
+			}
 		});
 	} catch {
 		return null;
@@ -49,14 +66,32 @@ function getQueue(): LocalHistoryQueue | null {
 	return queue;
 }
 
+function refresh() {
+	waiting = latestId !== null && (queue?.isWaiting(latestId) ?? false);
+	unclaimed = signedIn()?.kind === 'full' ? (queue?.unclaimed() ?? []) : [];
+}
+
+/** Answer the question about `localHistory.unclaimed`. */
+export function answerUnclaimed(add: boolean) {
+	const ids = unclaimed;
+	if (add) void queue?.claim(ids).then(refresh);
+	else queue?.discard(ids);
+	refresh();
+}
+
 /** Record a finished local game. Never blocks or throws; does nothing for
- *  guests, logged-out players and pass-and-play. */
+ *  guests and pass-and-play. */
 export function submitLocalGame(game: FinishedLocalGame) {
 	saved = null;
+	waiting = false;
+	latestId = null;
 	const q = getQueue();
 	if (!q) return;
 	try {
-		if (q.enqueue(buildSubmission(game))) void q.flush();
+		if (!q.enqueue(buildSubmission(game))) return;
+		latestId = game.clientGameId;
+		refresh();
+		void q.flush().then(refresh);
 	} catch (e) {
 		console.warn('[history] could not queue local game:', e);
 	}
@@ -67,9 +102,9 @@ export function submitLocalGame(game: FinishedLocalGame) {
 export function installLocalHistory(): () => void {
 	const q = getQueue();
 	if (!q) return () => {};
-	const onOnline = () => void q.flush(true);
+	const onOnline = () => void q.flush(true).then(refresh);
 	const onVisible = () => {
-		if (document.visibilityState === 'visible') void q.flush();
+		if (document.visibilityState === 'visible') void q.flush().then(refresh);
 	};
 	window.addEventListener('online', onOnline);
 	document.addEventListener('visibilitychange', onVisible);
@@ -79,17 +114,23 @@ export function installLocalHistory(): () => void {
 	};
 }
 
-/** Flush whenever the signed-in account changes (page load, sign-in). */
+/** Send waiting games whenever a full account connects or reconnects. */
 export function watchAccount(): () => void {
 	const client = accounts.client;
 	const q = getQueue();
 	if (!client || !q) return () => {};
-	let last: string | null = null;
 	const check = () => {
-		const id = client.getState().account?.id ?? null;
-		if (id && id !== last) void q.flush(true);
-		last = id;
+		const state = client.getState();
+		status = state.status;
+		void q.observe(state)?.then(refresh);
+		refresh();
 	};
 	check();
-	return client.subscribe(check);
+	const unsubscribe = client.subscribe(check);
+	return () => {
+		unsubscribe();
+		status = null;
+		unclaimed = [];
+		void q.observe({ status: 'idle', account: null });
+	};
 }

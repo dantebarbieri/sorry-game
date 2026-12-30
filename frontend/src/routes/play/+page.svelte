@@ -198,6 +198,14 @@
 	});
 </script>
 
+{#snippet waitingNote()}
+	{#if mode === 'local' && local.gameOver && !localHistory.saved && localHistory.waiting}
+		<span class="waiting-history" role="status">
+			This game is waiting to be added to your history. It will be sent when your account connects.
+		</span>
+	{/if}
+{/snippet}
+
 <div class="play">
 	<div class="tabs">
 		<button
@@ -219,6 +227,9 @@
 		{/if}
 		{#if mode === 'local' && local.gameOver && localHistory.saved}
 			<a class="saved-history" href={localHistory.saved.url}>Saved to your history</a>
+		{/if}
+		{#if !narrow.current}
+			{@render waitingNote()}
 		{/if}
 		{#if mode === 'online' && online.updating}
 			<span class="updating" role="status">Updating… your move will be sent automatically</span>
@@ -258,6 +269,11 @@
 			onNewGame={onNewGame}
 			{onPickView}
 		/>
+		<!-- Too long for the tab row on small screens; here it stays clear of
+		     the controls. -->
+		{#if narrow.current}
+			{@render waitingNote()}
+		{/if}
 		<div class="board-area" class:flat={docked}>
 			<InteractiveBoard
 				bind:this={board}
@@ -393,6 +409,16 @@
 		margin-left: auto;
 		font-size: 0.85rem;
 		opacity: 0.8;
+	}
+	.waiting-history {
+		align-self: center;
+		padding: 0.35rem 1rem;
+		font-size: 0.85rem;
+		opacity: 0.8;
+	}
+	.tabs .waiting-history {
+		margin-left: auto;
+		padding: 0;
 	}
 	.updating {
 		align-self: center;
