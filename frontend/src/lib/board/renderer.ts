@@ -13,6 +13,7 @@ import {
 	activeDestinationDisk,
 	boardBase,
 	deckStack,
+	destinationLabel,
 	destinationRing,
 	discardStack,
 	homePocket,
@@ -524,6 +525,7 @@ export class BoardRenderer {
 	 */
 	setHighlights(opts: {
 		destinations: SpaceId[];
+		labels?: Map<SpaceId, string>;
 		activeDestination?: SpaceId | null;
 		selectedPawn?: { player: number; pawn: number } | null;
 		lockedPawn?: { player: number; pawn: number } | null;
@@ -539,7 +541,7 @@ export class BoardRenderer {
 		const destColor = colorForPlayer(
 			opts.currentPlayer ?? opts.selectedPawn?.player ?? opts.lockedPawn?.player ?? 0
 		);
-		const addDecalAt = (id: SpaceId, mesh: THREE.Mesh) => {
+		const addDecalAt = (id: SpaceId, mesh: THREE.Object3D) => {
 			const layout = this.geometry.spaces.find((s) => s.id === id);
 			if (!layout) return;
 			const [x, z] = toPlanar(layout.center, BOARD_SCALE);
@@ -561,6 +563,7 @@ export class BoardRenderer {
 		if (opts.activeDestination != null) {
 			addDecalAt(opts.activeDestination, activeDestinationDisk(destColor));
 		}
+		for (const [id, text] of opts.labels ?? []) addDecalAt(id, destinationLabel(text));
 		const addHalo = (pawn: { player: number; pawn: number }) => {
 			const mesh = this.pawnMeshes[pawn.player]?.[pawn.pawn];
 			if (!mesh) return;
@@ -772,6 +775,10 @@ export class BoardRenderer {
 				const m = mesh.material;
 				if (Array.isArray(m)) m.forEach((mat) => mat.dispose());
 				else m?.dispose();
+			} else if ((obj as THREE.Sprite).isSprite) {
+				const { material } = obj as THREE.Sprite;
+				material.map?.dispose();
+				material.dispose();
 			}
 		});
 		group.clear();

@@ -16,15 +16,16 @@
 		SplitLeg
 	} from '#lib/board/actions.ts';
 	import {
-		legalDestinationsForPawn,
-		legalSecondLegDestinations,
+		landingLabels,
+		landings,
 		matchOpponentPickMove,
 		matchSinglePickMove,
 		matchSplitFirstLeg,
 		matchSplitSecondLeg,
 		onlyPassIsLegal,
 		pickablePawns,
-		sortDestinationsByDistance
+		sortDestinationsByDistance,
+		type Landing
 	} from '#lib/board/selection.ts';
 	import { describeAction } from '#lib/board/a11y.ts';
 	import type { PlayController, ViewerSeat } from '#lib/play/types.ts';
@@ -43,6 +44,9 @@
 		pendingLeg1?: SplitLeg | null;
 		/** Bindable — parent uses this to show/hide Pass and Cancel-split. */
 		selectedPawn?: { player: number; pawn: number } | null;
+		/** Bindable — a space several pawns can reach, waiting for the player to
+		 *  say which one. */
+		pendingTarget?: SpaceId | null;
 	}
 
 	let {
@@ -56,7 +60,8 @@
 		onCameraOrbit,
 		onAnnouncement,
 		pendingLeg1 = $bindable(null),
-		selectedPawn = $bindable(null)
+		selectedPawn = $bindable(null),
+		pendingTarget = $bindable(null)
 	}: Props = $props();
 
 	let activeDestIdx = $state<number | null>(null);
@@ -72,6 +77,13 @@
 		activeDestIdx = null;
 	});
 
+	$effect(() => {
+		void controller.gameState;
+		void pendingLeg1;
+		void selectedPawn;
+		pendingTarget = null;
+	});
+
 	const gameOver = $derived(controller.gameOver);
 
 	const viewerCanMove = $derived.by(() => {
@@ -81,52 +93,47 @@
 		return an.type === 'ChooseMove' && an.player === viewer;
 	});
 
+	const allLandings = $derived.by<Landing[]>(() => {
+		const s = controller.gameState;
+		if (!viewerCanMove || s?.action_needed.type !== 'ChooseMove') return [];
+		return landings(s.action_needed.legal_moves, s.pawn_positions, pendingLeg1);
+	});
+
+	/** What the board marks: every option until the player narrows it down. */
+	const shownLandings = $derived.by(() => {
+		if (selectedPawn) return allLandings.filter((l) => l.pawn === selectedPawn!.pawn);
+		if (pendingTarget !== null) return allLandings.filter((l) => l.space === pendingTarget);
+		return allLandings;
+	});
+
+	/** The selected pawn's landings, in board order for the arrow keys. */
 	const legalDestinations = $derived.by<SpaceId[]>(() => {
-		if (!viewerCanMove || !controller.gameState) return [];
-		const an = controller.gameState.action_needed as Extract<ActionNeeded, { type: 'ChooseMove' }>;
-		let raw: SpaceId[];
-		let referencePawn: { player: number; pawn: number } | null = null;
-		if (pendingLeg1) {
-			if (!selectedPawn) return [];
-			raw = legalSecondLegDestinations(an.legal_moves, pendingLeg1, selectedPawn.pawn);
-			referencePawn = selectedPawn;
-		} else {
-			if (!selectedPawn) return [];
-			raw = legalDestinationsForPawn(
-				an.legal_moves,
-				selectedPawn.pawn,
-				controller.gameState.pawn_positions
-			);
-			referencePawn = selectedPawn;
-		}
+		const s = controller.gameState;
+		if (!s || !selectedPawn) return [];
+		const raw = [...new Set(shownLandings.map((l) => l.space))];
 		const geom = controller.geometry;
-		if (geom && referencePawn) {
-			const myPawnSpace =
-				controller.gameState.pawn_positions[referencePawn.player]?.[referencePawn.pawn];
-			if (myPawnSpace !== undefined) {
-				return sortDestinationsByDistance(
-					geom,
-					sideOf(controller.gameState, referencePawn.player),
-					myPawnSpace,
-					raw
-				);
-			}
-		}
-		return raw;
+		const from = s.pawn_positions[selectedPawn.player]?.[selectedPawn.pawn];
+		if (!geom || from === undefined) return raw;
+		return sortDestinationsByDistance(geom, sideOf(s, selectedPawn.player), from, raw);
 	});
 
 	const movablePawns = $derived.by(() => {
 		const an = controller.gameState?.action_needed;
 		if (!viewerCanMove || an?.type !== 'ChooseMove') return [];
-		return pickablePawns(an.player, an.legal_moves).filter((p) => p.pawn !== pendingLeg1?.pawn);
+		return pickablePawns(an.player, an.legal_moves).filter(
+			(p) =>
+				p.pawn !== pendingLeg1?.pawn &&
+				(pendingTarget === null || shownLandings.some((l) => l.pawn === p.pawn))
+		);
 	});
 
 	const highlights = $derived.by<HighlightState>(() => ({
-		destinations: legalDestinations,
+		destinations: [...new Set(shownLandings.map((l) => l.space))],
+		labels: landingLabels(shownLandings),
 		activeDestination:
 			activeDestIdx != null && activeDestIdx < legalDestinations.length
 				? legalDestinations[activeDestIdx]
-				: null,
+				: pendingTarget,
 		selectedPawn,
 		lockedPawn:
 			pendingLeg1 && viewer !== null ? { player: viewer, pawn: pendingLeg1.pawn } : null,
@@ -152,24 +159,60 @@
 
 		if (hit === null) {
 			selectedPawn = null;
+			pendingTarget = null;
 			return;
 		}
 
 		hit = redirectStartClick(hit, an, s, controller.geometry);
 
 		if (hit.kind === 'pawn') {
+			const { player, pawn } = hit;
 			const ownPickable = pickablePawns(an.player, an.legal_moves).some(
-				(p) => p.player === hit.player && p.pawn === hit.pawn
+				(p) => p.player === player && p.pawn === pawn
 			);
 			if (ownPickable) {
-				if (pendingLeg1 && hit.pawn === pendingLeg1.pawn) return;
-				selectedPawn = { player: hit.player, pawn: hit.pawn };
-				return;
+				const at = s.pawn_positions[player][pawn];
+				const locked = pendingLeg1?.pawn === pawn;
+				if (pendingTarget !== null && shownLandings.some((l) => l.pawn === pawn)) {
+					land(pawn, { kind: 'space', spaceId: pendingTarget }, an, s);
+					return;
+				}
+				// A split can land where another of your pawns is about to leave.
+				const landsHere =
+					(locked || (selectedPawn && selectedPawn.pawn !== pawn)) &&
+					shownLandings.some((l) => l.space === at);
+				if (!landsHere) {
+					if (locked) return;
+					// Tapping the selected pawn again shows every option.
+					selectedPawn = selectedPawn?.pawn === pawn ? null : { player, pawn };
+					pendingTarget = null;
+					return;
+				}
+				hit = { kind: 'space', spaceId: at };
 			}
 		}
 
-		if (!selectedPawn) return;
+		if (selectedPawn) {
+			land(selectedPawn.pawn, hit, an, s);
+			return;
+		}
+		const space = hit.kind === 'space' ? hit.spaceId : s.pawn_positions[hit.player]?.[hit.pawn];
+		const movers = new Set(allLandings.filter((l) => l.space === space).map((l) => l.pawn));
+		if (movers.size > 1) {
+			pendingTarget = space;
+			return;
+		}
+		pendingTarget = null;
+		for (const pawn of movers) land(pawn, hit, an, s);
+	}
 
+	/** Move `pawn` to what was tapped, or lock in the first half of a 7. */
+	function land(
+		pawn: number,
+		hit: PickHit,
+		an: Extract<ActionNeeded, { type: 'ChooseMove' }>,
+		s: GameStateView
+	) {
 		const positions = s.pawn_positions;
 		let targetSpace: SpaceId | null = null;
 		let targetOpponent: { player: number; pawn: number } | null = null;
@@ -194,7 +237,7 @@
 			const action = matchSplitSecondLeg(
 				an.legal_moves,
 				pendingLeg1,
-				selectedPawn.pawn,
+				pawn,
 				targetSpace
 			);
 			if (action) void controller.commitAction(action);
@@ -203,12 +246,12 @@
 
 		const spaceMatch =
 			targetSpace != null
-				? matchSinglePickMove(an.legal_moves, selectedPawn.pawn, targetSpace)
+				? matchSinglePickMove(an.legal_moves, pawn, targetSpace)
 				: null;
 		const swapMatch = targetOpponent
 			? matchOpponentPickMove(
 					an.legal_moves,
-					selectedPawn.pawn,
+					pawn,
 					targetOpponent.player,
 					targetOpponent.pawn
 				)
@@ -231,7 +274,7 @@
 		}
 
 		if (targetSpace != null) {
-			const firstLeg = matchSplitFirstLeg(an.legal_moves, selectedPawn.pawn, targetSpace);
+			const firstLeg = matchSplitFirstLeg(an.legal_moves, pawn, targetSpace);
 			if (firstLeg) {
 				pendingLeg1 = firstLeg;
 				selectedPawn = null;
@@ -358,6 +401,7 @@
 			e.preventDefault();
 			if (pendingLeg1) cancelSplit();
 			else selectedPawn = null;
+			pendingTarget = null;
 			return;
 		}
 		if (e.key === 'Tab') {

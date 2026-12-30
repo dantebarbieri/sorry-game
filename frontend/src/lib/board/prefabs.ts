@@ -186,6 +186,39 @@ export function lockedDestinationRing(color: THREE.ColorRepresentation): THREE.M
 	return mesh;
 }
 
+/**
+ * Text floating over a destination. Always faces the camera and draws over
+ * pawns, so it stays readable on an occupied space.
+ */
+export function destinationLabel(text: string): THREE.Sprite {
+	const canvas = document.createElement('canvas');
+	canvas.width = 192;
+	canvas.height = 128;
+	const ctx = canvas.getContext('2d');
+	if (ctx) {
+		ctx.font = `800 ${text.length > 2 ? 72 : 96}px system-ui, sans-serif`;
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		ctx.lineJoin = 'round';
+		ctx.lineWidth = 16;
+		ctx.strokeStyle = '#14110c';
+		ctx.fillStyle = '#ffffff';
+		ctx.strokeText(text, 96, 68);
+		ctx.fillText(text, 96, 68);
+	}
+	const texture = new THREE.CanvasTexture(canvas);
+	texture.colorSpace = THREE.SRGBColorSpace;
+	const sprite = new THREE.Sprite(
+		new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false })
+	);
+	sprite.scale.set(0.27, 0.18, 1);
+	sprite.position.y = 0.05;
+	sprite.renderOrder = 20;
+	// A sprite would otherwise swallow clicks meant for the space below.
+	sprite.raycast = () => {};
+	return sprite;
+}
+
 export function selectionHalo(color: THREE.ColorRepresentation): THREE.Mesh {
 	const geom = new THREE.CircleGeometry(HIGHLIGHT_OUTER, 32);
 	geom.rotateX(-Math.PI / 2);

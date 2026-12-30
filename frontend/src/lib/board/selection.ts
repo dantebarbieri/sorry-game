@@ -46,49 +46,80 @@ export function pickablePawns(
 	return out;
 }
 
+/** A space one of the player's pawns could land on. */
+export interface Landing {
+	pawn: number;
+	space: SpaceId;
+	/** Spaces moved, negative for backward. Null when there's nothing to
+	 *  count: leaving Start, Sorry! and swaps. */
+	steps: number | null;
+}
+
 /**
- * Destinations the renderer should highlight when `pawn` is selected.
- * Includes Advance / Retreat / StartPawn / Sorry `to` fields directly, and
- * resolves SwapEleven targets via `pawnPositions` (the swap move itself
- * doesn't carry a `to` — the target space is wherever the opponent pawn
- * currently sits). SplitSeven is multi-pick and isn't handled here.
+ * Everywhere the player's pawns could land. A 7 includes every distance that
+ * can start a split; once `first` is locked in, only the second legs that
+ * finish it. Swap targets come from `pawnPositions`, because the move names
+ * an opponent's pawn rather than a space.
  */
-export function legalDestinationsForPawn(
+export function landings(
 	legalMoves: Move[],
-	pawn: number,
-	pawnPositions?: SpaceId[][]
-): SpaceId[] {
-	const out: SpaceId[] = [];
-	const seen = new Set<SpaceId>();
-	const push = (id: SpaceId) => {
-		if (seen.has(id)) return;
-		seen.add(id);
-		out.push(id);
+	pawnPositions: SpaceId[][],
+	first: SplitLeg | null = null
+): Landing[] {
+	const out = new Map<string, Landing>();
+	const push = (pawn: number, space: SpaceId | undefined, steps: number | null) => {
+		if (space !== undefined) out.set(`${pawn}:${space}:${steps}`, { pawn, space, steps });
 	};
 	for (const mv of legalMoves) {
+		if (first) {
+			if (mv.type === 'SplitSeven' && mv.first.pawn === first.pawn && mv.first.to === first.to) {
+				push(mv.second.pawn, mv.second.to, mv.second.steps);
+			}
+			continue;
+		}
 		switch (mv.type) {
 			case 'Advance':
+				push(mv.pawn, mv.to, mv.card_value);
+				break;
 			case 'Retreat':
+				push(mv.pawn, mv.to, -Math.abs(mv.card_value));
+				break;
 			case 'StartPawn':
-				if (mv.pawn === pawn) push(mv.to);
+				push(mv.pawn, mv.to, null);
 				break;
 			case 'Sorry':
-				if (mv.my_pawn === pawn) push(mv.to);
+				push(mv.my_pawn, mv.to, null);
 				break;
 			case 'SwapEleven':
-				if (mv.my_pawn === pawn && pawnPositions) {
-					const space = pawnPositions[mv.their_player]?.[mv.their_pawn];
-					if (space !== undefined) push(space);
-				}
+				push(mv.my_pawn, pawnPositions[mv.their_player]?.[mv.their_pawn], null);
 				break;
 			case 'SplitSeven':
-				if (mv.first.pawn === pawn) push(mv.first.to);
+				push(mv.first.pawn, mv.first.to, mv.first.steps);
 				break;
-			default:
+			case 'Pass':
 				break;
 		}
 	}
-	return out;
+	return [...out.values()];
+}
+
+/** Text for each landing space: its distance, or several when pawns reach it
+ *  from different distances. Spaces with nothing to count are left out. */
+export function landingLabels(list: Landing[]): Map<SpaceId, string> {
+	const steps = new Map<SpaceId, Set<number>>();
+	for (const l of list) {
+		if (l.steps === null) continue;
+		steps.set(l.space, (steps.get(l.space) ?? new Set()).add(l.steps));
+	}
+	return new Map(
+		[...steps].map(([space, set]) => [
+			space,
+			[...set]
+				.sort((a, b) => a - b)
+				.map((n) => (n < 0 ? `−${-n}` : `${n}`))
+				.join('/')
+		])
+	);
 }
 
 /** Find a SplitSeven move whose *first* leg matches (pawn, space), and
@@ -128,31 +159,6 @@ export function matchSplitSecondLeg(
 		}
 	}
 	return null;
-}
-
-/** Destinations to highlight for the *second* leg once `first` is locked
- *  and the user has selected a candidate second pawn. */
-export function legalSecondLegDestinations(
-	legalMoves: Move[],
-	first: SplitLeg,
-	secondPawn: number
-): SpaceId[] {
-	const out: SpaceId[] = [];
-	const seen = new Set<SpaceId>();
-	for (const mv of legalMoves) {
-		if (
-			mv.type === 'SplitSeven' &&
-			mv.first.pawn === first.pawn &&
-			mv.first.to === first.to &&
-			mv.second.pawn === secondPawn
-		) {
-			if (!seen.has(mv.second.to)) {
-				seen.add(mv.second.to);
-				out.push(mv.second.to);
-			}
-		}
-	}
-	return out;
 }
 
 /**

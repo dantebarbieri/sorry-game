@@ -210,6 +210,11 @@
 		return shape === 'start' ? START_RADIUS + 1 : shape === 'home' ? HOME_RADIUS + 1 : 6;
 	}
 
+	/** Home and occupied spaces have something drawn under the label. */
+	function isCovered(id: SpaceId): boolean {
+		return occupied.has(id) || spaces.find((s) => s.id === id)?.shape !== 'cell';
+	}
+
 	const markColor = $derived(colors[sideOf(highlights?.currentPlayer ?? 0)] ?? '#888');
 	const topCard = $derived(cardLabel(shown?.discard.at(-1)));
 	const topColor = $derived(
@@ -355,6 +360,7 @@
 					r={radiusOf(id)}
 					class="ring"
 					class:active={id === highlights?.activeDestination}
+					class:numbered={highlights?.labels?.has(id) && !isCovered(id)}
 					stroke={markColor}
 					fill={id === highlights?.activeDestination ? markColor : 'transparent'}
 				/>
@@ -378,6 +384,22 @@
 				</g>
 			{/each}
 		{/each}
+
+		<g class="passive">
+			{#each highlights?.labels ?? [] as [id, text] (id)}
+				{@const [x, y] = spacePoint(geometry, id)}
+				<g transform="translate({x} {y})">
+					<text
+						class="label steps"
+						class:outlined={isCovered(id) || id === highlights?.activeDestination}
+						class:small={text.length > 2}
+						style:transform="rotate({-rotation}deg)"
+					>
+						{text}
+					</text>
+				</g>
+			{/each}
+		</g>
 	</g>
 </svg>
 
@@ -444,6 +466,25 @@
 	.ring {
 		stroke-width: 2;
 		fill-opacity: 0.55;
+	}
+	.ring.numbered:not(.active) {
+		fill: #fbf6e7;
+		fill-opacity: 0.92;
+	}
+	.steps {
+		font-size: 7.5px;
+		fill: #1b1710;
+		letter-spacing: -0.02em;
+	}
+	.steps.small {
+		font-size: 5.2px;
+	}
+	.steps.outlined {
+		fill: #fff;
+		stroke: #14110c;
+		stroke-width: 1.8;
+		stroke-linejoin: round;
+		paint-order: stroke;
 	}
 	.ring.locked {
 		fill: none;

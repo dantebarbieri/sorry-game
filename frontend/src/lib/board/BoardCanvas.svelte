@@ -10,6 +10,8 @@
 
 	export interface HighlightState {
 		destinations: SpaceId[];
+		/** Text inside a destination, such as how many spaces away it is. */
+		labels?: Map<SpaceId, string>;
 		/** Currently-focused destination (keyboard nav / hover). Rendered
 		 *  distinctly from the base destinations. */
 		activeDestination?: SpaceId | null;
@@ -197,6 +199,7 @@
 		} else {
 			renderer.setHighlights({
 				destinations: h.destinations,
+				labels: h.labels,
 				activeDestination: h.activeDestination ?? null,
 				selectedPawn: h.selectedPawn ?? null,
 				lockedPawn: h.lockedPawn ?? null,
