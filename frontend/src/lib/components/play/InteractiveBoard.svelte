@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import type {
 		CameraCommand,
 		HighlightState,
@@ -11,6 +12,7 @@
 	import type { CameraView } from '#lib/board/renderer.ts';
 	import type { PickHit } from '#lib/board/interaction.ts';
 	import type {
+		Move,
 		PlayerAction,
 		ActionNeeded,
 		SplitLeg
@@ -28,12 +30,15 @@
 		type Landing
 	} from '#lib/board/selection.ts';
 	import { describeAction } from '#lib/board/a11y.ts';
-	import type { PlayController, ViewerSeat } from '#lib/play/types.ts';
+	import type { CardPicker } from '#lib/play/card-picker.svelte.ts';
+	import type { ViewerSeat } from '#lib/play/types.ts';
 
 	interface Props {
-		controller: PlayController;
+		controller: CardPicker;
 		viewer: ViewerSeat;
 		skin: BoardSkin;
+		/** The hand is face down, so don't give its cards away. */
+		handCovered: boolean;
 		autoStep: boolean;
 		autoPass: boolean;
 		preferSwap11: boolean;
@@ -44,15 +49,18 @@
 		pendingLeg1?: SplitLeg | null;
 		/** Bindable — parent uses this to show/hide Pass and Cancel-split. */
 		selectedPawn?: { player: number; pawn: number } | null;
-		/** Bindable — a space several pawns can reach, waiting for the player to
-		 *  say which one. */
+		/** Bindable — a space several pawns or cards can reach, waiting for the
+		 *  player to say which one. */
 		pendingTarget?: SpaceId | null;
+		/** Bindable — the cards to choose between for `pendingTarget`. */
+		cardChoices?: number[] | null;
 	}
 
 	let {
 		controller,
 		viewer,
 		skin,
+		handCovered,
 		autoStep,
 		autoPass,
 		preferSwap11,
@@ -61,7 +69,8 @@
 		onAnnouncement,
 		pendingLeg1 = $bindable(null),
 		selectedPawn = $bindable(null),
-		pendingTarget = $bindable(null)
+		pendingTarget = $bindable(null),
+		cardChoices = $bindable(null)
 	}: Props = $props();
 
 	let activeDestIdx = $state<number | null>(null);
@@ -84,6 +93,13 @@
 		pendingTarget = null;
 	});
 
+	$effect(() => {
+		void controller.gameState;
+		if (viewer !== null && controller.gameState?.current_player === viewer) {
+			void controller.readHand();
+		}
+	});
+
 	const gameOver = $derived(controller.gameOver);
 
 	const viewerCanMove = $derived.by(() => {
@@ -93,17 +109,34 @@
 		return an.type === 'ChooseMove' && an.player === viewer;
 	});
 
-	const allLandings = $derived.by<Landing[]>(() => {
-		const s = controller.gameState;
-		if (!viewerCanMove || s?.action_needed.type !== 'ChooseMove') return [];
-		return landings(s.action_needed.legal_moves, s.pawn_positions, pendingLeg1);
+	/** Moves for each card in the hand, while the player looks at a pawn before
+	 *  picking a card. */
+	const handMoves = $derived.by(() => {
+		const an = controller.gameState?.action_needed;
+		if (controller.stepping || gameOver || handCovered || viewer === null) return null;
+		return an?.type === 'ChooseCard' && an.player === viewer ? controller.handMoves : null;
 	});
+
+	/** Every move on offer: the picked card's, or the whole hand's. */
+	const moves = $derived.by<Move[]>(() => {
+		const an = controller.gameState?.action_needed;
+		if (viewerCanMove && an?.type === 'ChooseMove') return an.legal_moves;
+		return handMoves?.flat() ?? [];
+	});
+
+	const allLandings = $derived(
+		landings(moves, controller.gameState?.pawn_positions ?? [], pendingLeg1)
+	);
 
 	/** What the board marks: every option until the player narrows it down. */
 	const shownLandings = $derived.by(() => {
-		if (selectedPawn) return allLandings.filter((l) => l.pawn === selectedPawn!.pawn);
-		if (pendingTarget !== null) return allLandings.filter((l) => l.space === pendingTarget);
-		return allLandings;
+		// A whole hand on every pawn is too much to read, so wait for a pawn.
+		if (handMoves && !selectedPawn) return [];
+		return allLandings.filter(
+			(l) =>
+				(!selectedPawn || l.pawn === selectedPawn.pawn) &&
+				(pendingTarget === null || l.space === pendingTarget)
+		);
 	});
 
 	/** The selected pawn's landings, in board order for the arrow keys. */
@@ -118,9 +151,8 @@
 	});
 
 	const movablePawns = $derived.by(() => {
-		const an = controller.gameState?.action_needed;
-		if (!viewerCanMove || an?.type !== 'ChooseMove') return [];
-		return pickablePawns(an.player, an.legal_moves).filter(
+		if (viewer === null) return [];
+		return pickablePawns(viewer, moves).filter(
 			(p) =>
 				p.pawn !== pendingLeg1?.pawn &&
 				(pendingTarget === null || shownLandings.some((l) => l.pawn === p.pawn))
@@ -130,6 +162,11 @@
 	const highlights = $derived.by<HighlightState>(() => ({
 		destinations: [...new Set(shownLandings.map((l) => l.space))],
 		labels: landingLabels(shownLandings),
+		partial: new Set(
+			shownLandings
+				.map((l) => l.space)
+				.filter((id) => shownLandings.every((l) => l.space !== id || l.split))
+		),
 		activeDestination:
 			activeDestIdx != null && activeDestIdx < legalDestinations.length
 				? legalDestinations[activeDestIdx]
@@ -153,6 +190,10 @@
 
 	function onPick(hit: PickHit | null) {
 		const s = controller.gameState;
+		if (handMoves && s) {
+			pickFromHand(hit, s);
+			return;
+		}
 		if (!s || !viewerCanMove) return;
 		const an = s.action_needed;
 		if (an.type !== 'ChooseMove') return;
@@ -163,7 +204,7 @@
 			return;
 		}
 
-		hit = redirectStartClick(hit, an, s, controller.geometry);
+		hit = redirectStartClick(hit, an.player, s, controller.geometry);
 
 		if (hit.kind === 'pawn') {
 			const { player, pawn } = hit;
@@ -205,6 +246,70 @@
 		pendingTarget = null;
 		for (const pawn of movers) land(pawn, hit, an, s);
 	}
+
+	/** A tap with no card picked: choose a pawn, then a space plays the card
+	 *  that reaches it. */
+	function pickFromHand(hit: PickHit | null, s: GameStateView) {
+		pendingTarget = null;
+		if (hit === null || viewer === null) {
+			selectedPawn = null;
+			return;
+		}
+		hit = redirectStartClick(hit, viewer, s, controller.geometry);
+		if (hit.kind === 'pawn' && hit.player === viewer) {
+			const { player, pawn } = hit;
+			const same = selectedPawn?.pawn === pawn;
+			selectedPawn = !same && movablePawns.some((p) => p.pawn === pawn) ? { player, pawn } : null;
+			return;
+		}
+		const space = hit.kind === 'space' ? hit.spaceId : s.pawn_positions[hit.player]?.[hit.pawn];
+		if (!selectedPawn || space === undefined) return;
+		const cards = cardsReaching(selectedPawn.pawn, space, s);
+		if (cards.length === 0) return;
+		if (new Set(cards.map((i) => cardAt(i, s))).size === 1) {
+			void playFromHand(cards[0], selectedPawn.pawn, hit);
+		} else {
+			pendingTarget = space;
+		}
+	}
+
+	function cardAt(index: number, s: GameStateView): string | undefined {
+		return s.action_needed.type === 'ChooseCard' ? s.action_needed.hand[index] : undefined;
+	}
+
+	/** Where in the hand the cards are that take `pawn` to `space`. */
+	function cardsReaching(pawn: number, space: SpaceId, s: GameStateView): number[] {
+		return (handMoves ?? []).flatMap((m, i) =>
+			landings(m, s.pawn_positions).some((l) => l.pawn === pawn && l.space === space) ? [i] : []
+		);
+	}
+
+	async function playFromHand(index: number, pawn: number, hit: PickHit) {
+		await controller.pick(index);
+		// Picking clears the selection; let that finish before locking in a split.
+		await tick();
+		const s = controller.gameState;
+		if (controller.pickedIndex !== index || s?.action_needed.type !== 'ChooseMove') return;
+		land(pawn, hit, s.action_needed, s);
+	}
+
+	/** Pick a card from the hand, finishing the move if the board was waiting
+	 *  for one. */
+	export function chooseCard(index: number) {
+		if (selectedPawn && pendingTarget !== null && cardChoices?.includes(index)) {
+			void playFromHand(index, selectedPawn.pawn, { kind: 'space', spaceId: pendingTarget });
+		} else {
+			void controller.pick(index);
+		}
+	}
+
+	$effect(() => {
+		const s = controller.gameState;
+		cardChoices =
+			s && handMoves && selectedPawn && pendingTarget !== null
+				? cardsReaching(selectedPawn.pawn, pendingTarget, s)
+				: null;
+	});
 
 	/** Move `pawn` to what was tapped, or lock in the first half of a 7. */
 	function land(
@@ -284,12 +389,12 @@
 
 	function redirectStartClick(
 		hit: PickHit,
-		an: Extract<ActionNeeded, { type: 'ChooseMove' }>,
+		player: number,
 		gs: GameStateView,
 		geom: BoardGeometry | null
 	): PickHit {
 		if (!geom) return hit;
-		const side = sideOf(gs, an.player);
+		const side = sideOf(gs, player);
 		let startSpace: SpaceId | null = null;
 		if (hit.kind === 'space') {
 			const spaceId = hit.spaceId;
@@ -297,7 +402,7 @@
 			if (layout && 'StartArea' in layout.kind && layout.kind.StartArea === side) {
 				startSpace = spaceId;
 			}
-		} else if (hit.player === an.player) {
+		} else if (hit.player === player) {
 			const pawnPos = gs.pawn_positions[hit.player]?.[hit.pawn];
 			if (pawnPos !== undefined) {
 				const layout = geom.spaces.find((s) => s.id === pawnPos);
@@ -307,15 +412,15 @@
 			}
 		}
 		if (startSpace === null) return hit;
-		const candidate = pickablePawns(an.player, an.legal_moves).find(
-			(p) => p.player === an.player && gs.pawn_positions[p.player]?.[p.pawn] === startSpace
+		const candidate = pickablePawns(player, moves).find(
+			(p) => gs.pawn_positions[p.player]?.[p.pawn] === startSpace
 		);
 		if (!candidate) return hit;
 		return { kind: 'pawn', player: candidate.player, pawn: candidate.pawn };
 	}
 
 	function onHover(hit: PickHit | null) {
-		if (!viewerCanMove || hit === null) return;
+		if ((!viewerCanMove && !handMoves) || hit === null) return;
 		const s = controller.gameState;
 		if (!s) return;
 		let hoveredSpace: SpaceId | null = null;
@@ -390,9 +495,9 @@
 
 	function onKeyDown(e: KeyboardEvent) {
 		const s = controller.gameState;
-		if (!s || !viewerCanMove) return;
-		const an = s.action_needed;
-		if (an.type !== 'ChooseMove') return;
+		if (!s || viewer === null || moves.length === 0) return;
+		// Until a card or pawn is picked, Tab and Enter belong to the hand.
+		if (handMoves && (!selectedPawn || e.key === 'Tab')) return;
 
 		const target = e.target as Element | null;
 		if (target && (target.tagName === 'BUTTON' || target.tagName === 'INPUT' || target.tagName === 'SELECT')) return;
@@ -405,7 +510,7 @@
 			return;
 		}
 		if (e.key === 'Tab') {
-			const pawns = pickablePawns(an.player, an.legal_moves);
+			const pawns = pickablePawns(viewer, moves);
 			if (pawns.length === 0) return;
 			const cyclable = pendingLeg1 ? pawns.filter((p) => p.pawn !== pendingLeg1!.pawn) : pawns;
 			if (cyclable.length === 0) return;
@@ -437,7 +542,7 @@
 		}
 		if (e.key === 'Enter' || e.key === ' ') {
 			if (!selectedPawn) {
-				const pawns = pickablePawns(an.player, an.legal_moves);
+				const pawns = pickablePawns(viewer, moves);
 				if (pawns.length > 0) {
 					e.preventDefault();
 					selectedPawn = pawns[0];

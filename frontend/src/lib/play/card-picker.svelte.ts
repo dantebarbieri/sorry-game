@@ -21,6 +21,7 @@ interface Pick {
 export class CardPicker implements PlayController {
 	#inner: () => PlayController;
 	#pick = $state.raw<Pick | null>(null);
+	#hand = $state.raw<{ state: GameStateView; moves: Move[][] } | null>(null);
 	#current = $derived.by(() => {
 		const p = this.#pick;
 		return p && p.state === this.#inner().gameState ? p : null;
@@ -67,6 +68,37 @@ export class CardPicker implements PlayController {
 		);
 	}
 
+	/** What each card in the hand could do, while none is picked. Filled in by
+	 *  `readHand`. */
+	get handMoves() {
+		const h = this.#hand;
+		return h && !this.#current && h.state === this.#inner().gameState ? h.moves : null;
+	}
+
+	/** Look up the moves for every card the current player holds. */
+	async readHand() {
+		const state = this.#inner().gameState;
+		const an = state?.action_needed;
+		if (!state || an?.type !== 'ChooseCard' || this.#hand?.state === state) return;
+		const moves = await Promise.all(an.hand.map((c) => this.#movesFor(state, an.player, c)));
+		this.#hand = { state, moves };
+	}
+
+	async #movesFor(state: GameStateView, player: number, card: string): Promise<Move[]> {
+		const wasm = await loadWasm();
+		return parseJsonOrThrow<Move[]>(
+			wasm.get_legal_moves(
+				JSON.stringify({
+					rules: this.#inner().setup.rules,
+					seats: state.seat_sides,
+					pawn_positions: state.pawn_positions,
+					player,
+					card
+				})
+			)
+		);
+	}
+
 	/** Pick a card, or put it back if it's already picked. */
 	async pick(handIndex: number) {
 		const inner = this.#inner();
@@ -79,18 +111,7 @@ export class CardPicker implements PlayController {
 		}
 		const card = an.hand[handIndex];
 		if (card === undefined) return;
-		const wasm = await loadWasm();
-		const moves = parseJsonOrThrow<Move[]>(
-			wasm.get_legal_moves(
-				JSON.stringify({
-					rules: inner.setup.rules,
-					seats: state.seat_sides,
-					pawn_positions: state.pawn_positions,
-					player: an.player,
-					card
-				})
-			)
-		);
+		const moves = await this.#movesFor(state, an.player, card);
 		this.#pick = { state, handIndex, player: an.player, card, moves };
 	}
 

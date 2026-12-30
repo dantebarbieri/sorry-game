@@ -360,6 +360,7 @@
 					r={radiusOf(id)}
 					class="ring"
 					class:active={id === highlights?.activeDestination}
+					class:partial={highlights?.partial?.has(id)}
 					class:numbered={highlights?.labels?.has(id) && !isCovered(id)}
 					stroke={markColor}
 					fill={id === highlights?.activeDestination ? markColor : 'transparent'}
@@ -466,6 +467,9 @@
 	.ring {
 		stroke-width: 2;
 		fill-opacity: 0.55;
+	}
+	.ring.partial {
+		stroke-dasharray: 2.6 2.1;
 	}
 	.ring.numbered:not(.active) {
 		fill: #fbf6e7;

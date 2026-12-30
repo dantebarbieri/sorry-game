@@ -48,6 +48,8 @@
 	let selectedPawn = $state<{ player: number; pawn: number } | null>(null);
 	let pendingLeg1 = $state<SplitLeg | null>(null);
 	let pendingTarget = $state<number | null>(null);
+	let cardChoices = $state<number[] | null>(null);
+	let board = $state<InteractiveBoard>();
 	let localNewGameRequested = $state(false);
 	/** Pass-and-play: whether the current viewer has uncovered their hand. */
 	let handShown = $state(false);
@@ -258,9 +260,11 @@
 		/>
 		<div class="board-area" class:flat={docked}>
 			<InteractiveBoard
+				bind:this={board}
 				controller={activeController}
 				{viewer}
 				skin={theme.skin}
+				{handCovered}
 				{autoStep}
 				autoPass={autoPassNow}
 				{preferSwap11}
@@ -270,6 +274,7 @@
 				bind:pendingLeg1
 				bind:selectedPawn
 				bind:pendingTarget
+				bind:cardChoices
 			/>
 			<div class="side">
 				<ActiveTurnCard
@@ -280,6 +285,7 @@
 					changeable={activeController.pickedIndex !== null}
 					{confirmPlay}
 					choosingPawn={pendingTarget !== null}
+					choosingCard={cardChoices !== null}
 					{pendingLeg1}
 					{docked}
 				/>
@@ -289,11 +295,12 @@
 					{viewer}
 					busy={activeController.stepping}
 					picked={activeController.pickedIndex}
+					choices={cardChoices}
 					{confirmPlay}
 					covered={handCovered}
 					{docked}
 					onReveal={() => (handShown = true)}
-					onChoose={(handIndex) => void activeController.pick(handIndex)}
+					onChoose={(handIndex) => board?.chooseCard(handIndex)}
 					onConfirm={onPassClick}
 				/>
 			</div>

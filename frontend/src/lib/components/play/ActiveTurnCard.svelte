@@ -16,12 +16,14 @@
 		confirmPlay?: boolean;
 		/** Several pawns can reach the tapped space; waiting for one. */
 		choosingPawn?: boolean;
+		/** Several cards reach the tapped space; waiting for one. */
+		choosingCard?: boolean;
 		pendingLeg1: SplitLeg | null;
 		/** Take up space beside the board instead of floating over it. */
 		docked?: boolean;
 	}
 
-	const { skin, gameState, viewer, stepping, changeable = false, confirmPlay = false, choosingPawn = false, pendingLeg1, docked = false }: Props = $props();
+	const { skin, gameState, viewer, stepping, changeable = false, confirmPlay = false, choosingPawn = false, choosingCard = false, pendingLeg1, docked = false }: Props = $props();
 
 	function sideOf(p: number): number {
 		return gameState?.seat_sides?.[p] ?? p;
@@ -70,7 +72,11 @@
 				playerName,
 				playerColor,
 				isYou,
-				status: isYou ? 'Pick a card to play' : `${playerName} is picking a card`
+				status: !isYou
+					? `${playerName} is picking a card`
+					: choosingCard
+						? 'Tap the card to play'
+						: 'Pick a card, or tap a pawn'
 			};
 		}
 		return null;

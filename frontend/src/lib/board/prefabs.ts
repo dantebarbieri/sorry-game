@@ -123,15 +123,15 @@ export function spacePicker(radius = PICKER_RADIUS): THREE.Mesh {
 /**
  * Flat ring decal shown on a legal destination square. Color matches the
  * moving pawn's owner (picked by the caller). Rendered slightly above any
- * tile mesh so it's always visible.
+ * tile mesh so it's always visible. `partial` destinations are fainter.
  */
-export function destinationRing(color: THREE.ColorRepresentation): THREE.Mesh {
+export function destinationRing(color: THREE.ColorRepresentation, partial = false): THREE.Mesh {
 	const geom = new THREE.RingGeometry(HIGHLIGHT_INNER, HIGHLIGHT_OUTER, 32);
 	geom.rotateX(-Math.PI / 2);
 	const mat = new THREE.MeshBasicMaterial({
 		color,
 		transparent: true,
-		opacity: 0.9,
+		opacity: partial ? 0.45 : 0.9,
 		side: THREE.DoubleSide,
 		depthWrite: false
 	});
