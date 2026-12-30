@@ -53,6 +53,8 @@ export interface Landing {
 	/** Spaces moved, negative for backward. Null when there's nothing to
 	 *  count: leaving Start, Sorry! and swaps. */
 	steps: number | null;
+	/** First half of a split 7: another pawn has to finish it. */
+	split: boolean;
 }
 
 /**
@@ -67,8 +69,13 @@ export function landings(
 	first: SplitLeg | null = null
 ): Landing[] {
 	const out = new Map<string, Landing>();
-	const push = (pawn: number, space: SpaceId | undefined, steps: number | null) => {
-		if (space !== undefined) out.set(`${pawn}:${space}:${steps}`, { pawn, space, steps });
+	const push = (
+		pawn: number,
+		space: SpaceId | undefined,
+		steps: number | null,
+		split = false
+	) => {
+		if (space !== undefined) out.set(`${pawn}:${space}:${steps}`, { pawn, space, steps, split });
 	};
 	for (const mv of legalMoves) {
 		if (first) {
@@ -94,7 +101,7 @@ export function landings(
 				push(mv.my_pawn, pawnPositions[mv.their_player]?.[mv.their_pawn], null);
 				break;
 			case 'SplitSeven':
-				push(mv.first.pawn, mv.first.to, mv.first.steps);
+				push(mv.first.pawn, mv.first.to, mv.first.steps, true);
 				break;
 			case 'Pass':
 				break;

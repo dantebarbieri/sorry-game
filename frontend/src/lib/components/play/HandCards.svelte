@@ -13,6 +13,8 @@
 		picked: number | null;
 		/** Ask before playing the picked card, because it can't move. */
 		confirmPlay: boolean;
+		/** Cards that reach the tapped space, when the player must say which. */
+		choices: number[] | null;
 		/** Keep the cards face down until this player says they're ready. */
 		covered: boolean;
 		/** Take up space beside the board instead of floating over it. */
@@ -29,6 +31,7 @@
 		busy,
 		picked,
 		confirmPlay,
+		choices,
 		covered,
 		docked = false,
 		onReveal,
@@ -71,6 +74,8 @@
 					class="card"
 					class:stuck
 					class:picked={picked === i}
+					class:choice={choices?.includes(i)}
+					class:faded={choices && !choices.includes(i)}
 					aria-pressed={picked === i}
 					class:sorry={label === 'Sorry!'}
 					disabled={playable === null || busy}
@@ -161,7 +166,11 @@
 	.card:hover:not(:disabled) {
 		transform: translateY(-3px);
 	}
-	.card.picked {
+	.card.faded {
+		opacity: 0.4;
+	}
+	.card.picked,
+	.card.choice {
 		outline: 3px solid #f6c454;
 		outline-offset: 1px;
 		transform: translateY(-3px);

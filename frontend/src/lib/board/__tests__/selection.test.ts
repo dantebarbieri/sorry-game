@@ -46,6 +46,7 @@ describe('landings', () => {
 			[1, 4],
 			[0, 1]
 		]);
+		expect(landings(moves, []).map((l) => l.split)).toEqual([false, true, true, true]);
 		const second = landings(moves, [], { pawn: 0, steps: 1, to: 11 });
 		expect(second.map((l) => [l.pawn, l.space, l.steps])).toEqual([
 			[1, 18, 6],
@@ -55,9 +56,9 @@ describe('landings', () => {
 
 	it('shows both distances when two pawns reach the same space', () => {
 		const labels = landingLabels([
-			{ pawn: 1, space: 15, steps: 5 },
-			{ pawn: 0, space: 15, steps: 2 },
-			{ pawn: 2, space: 15, steps: 5 }
+			{ pawn: 1, space: 15, steps: 5, split: false },
+			{ pawn: 0, space: 15, steps: 2, split: false },
+			{ pawn: 2, space: 15, steps: 5, split: false }
 		]);
 		expect(labels.get(15)).toBe('2/5');
 	});

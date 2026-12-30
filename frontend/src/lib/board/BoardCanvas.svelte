@@ -12,6 +12,8 @@
 		destinations: SpaceId[];
 		/** Text inside a destination, such as how many spaces away it is. */
 		labels?: Map<SpaceId, string>;
+		/** Destinations that are only half a move (a split 7), drawn lighter. */
+		partial?: Set<SpaceId>;
 		/** Currently-focused destination (keyboard nav / hover). Rendered
 		 *  distinctly from the base destinations. */
 		activeDestination?: SpaceId | null;
@@ -200,6 +202,7 @@
 			renderer.setHighlights({
 				destinations: h.destinations,
 				labels: h.labels,
+				partial: h.partial,
 				activeDestination: h.activeDestination ?? null,
 				selectedPawn: h.selectedPawn ?? null,
 				lockedPawn: h.lockedPawn ?? null,

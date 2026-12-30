@@ -526,6 +526,7 @@ export class BoardRenderer {
 	setHighlights(opts: {
 		destinations: SpaceId[];
 		labels?: Map<SpaceId, string>;
+		partial?: Set<SpaceId>;
 		activeDestination?: SpaceId | null;
 		selectedPawn?: { player: number; pawn: number } | null;
 		lockedPawn?: { player: number; pawn: number } | null;
@@ -557,7 +558,7 @@ export class BoardRenderer {
 		for (const id of opts.destinations) {
 			if (id === opts.activeDestination) continue;
 			if (id === opts.lockedDestination) continue;
-			addDecalAt(id, destinationRing(destColor));
+			addDecalAt(id, destinationRing(destColor, opts.partial?.has(id)));
 		}
 		// Active (keyboard-focused) destination — brighter, filled disk.
 		if (opts.activeDestination != null) {
