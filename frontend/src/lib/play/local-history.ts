@@ -1,8 +1,8 @@
 // Verified history for browser-played games (game-accounts `docs/history.md`,
 // "Browser-played games"). A finished local game against the computer by a
-// signed-in full account is saved to localStorage *before* it is sent to
+// full account is saved to localStorage *before* it is sent to
 // `POST /api/history/local`, then retried with backoff until the server
-// gives a final answer. Pure logic with injected dependencies so it can be
+// gives a final answer. With no account connected, it waits for one. Pure logic with injected dependencies so it can be
 // unit-tested; `local-history.svelte.ts` wires it to the browser.
 
 import type { PlayerAction } from '#lib/board/actions.ts';
@@ -10,6 +10,9 @@ import type { PlaySetup } from './types';
 import { activeSeatSides } from './types';
 
 export const KEY_PREFIX = 'sorry:local-history:';
+/** The full account last connected in this browser. Outside `KEY_PREFIX`, so
+ *  it's never read as a queued game. */
+export const OWNER_KEY = 'sorry:local-history-owner';
 export const MAX_QUEUED = 50;
 const BASE_BACKOFF_MS = 30_000;
 const MAX_BACKOFF_MS = 60 * 60_000;
@@ -34,7 +37,8 @@ export interface LocalSubmission {
  *  resend is recognized by the server as a duplicate. */
 export interface QueuedSubmission {
 	id: string;
-	account_id: string;
+	/** Null until a player says the game is theirs. */
+	account_id: string | null;
 	body: string;
 	queued_at: number;
 	attempts: number;
@@ -86,6 +90,12 @@ export interface SignedIn {
 	token(force: boolean): Promise<string | null>;
 }
 
+/** The parts of the accounts client's state that matter here. */
+export interface ConnectionState {
+	status: string;
+	account: { id: string; kind: string } | null;
+}
+
 export interface QueueDeps {
 	storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 	fetch: typeof fetch;
@@ -93,6 +103,8 @@ export interface QueueDeps {
 	now: () => number;
 	/** The signed-in account, or null. */
 	signedIn: () => SignedIn | null;
+	/** Whether accounts are known to be off. */
+	accountsOff: () => boolean;
 	/** Called after `stored` / `duplicate` with the replay path. */
 	onSaved?: (id: string, replayUrl: string) => void;
 }
@@ -104,6 +116,9 @@ export function backoffMs(attempts: number): number {
 export class LocalHistoryQueue {
 	#deps: QueueDeps;
 	#flushing: Promise<void> | null = null;
+	/** A flush asked for while another was running. */
+	#next: { ignoreBackoff: boolean } | null = null;
+	#connected: string | null = null;
 
 	constructor(deps: QueueDeps) {
 		this.#deps = deps;
@@ -133,16 +148,16 @@ export class LocalHistoryQueue {
 		this.#deps.storage.removeItem(KEY_PREFIX + id);
 	}
 
-	/** Persist a finished game for the signed-in full account. Returns false
-	 *  (and stores nothing) for guests, logged-out players and games that
-	 *  aren't recorded. */
+	/** Persist a finished game for the connected full account, or with none
+	 *  connected, for the one last connected here. Returns false (and stores
+	 *  nothing) for guests, games that aren't recorded and accounts being off. */
 	enqueue(sub: LocalSubmission | null): boolean {
 		const who = this.#deps.signedIn();
-		if (!sub || !who || who.kind !== 'full') return false;
+		if (!sub || (who ? who.kind !== 'full' : this.#deps.accountsOff())) return false;
 		const now = this.#deps.now();
 		const entry: QueuedSubmission = {
 			id: sub.client_game_id,
-			account_id: who.accountId,
+			account_id: who ? who.accountId : this.#deps.storage.getItem(OWNER_KEY),
 			body: JSON.stringify(sub),
 			queued_at: now,
 			attempts: 0,
@@ -160,11 +175,73 @@ export class LocalHistoryQueue {
 		return true;
 	}
 
+	/** Whether a game is queued for a known account. */
+	isWaiting(id: string): boolean {
+		return this.list().some((q) => q.id === id && q.account_id !== null);
+	}
+
+	/** Follow the accounts client. Each time a full account connects or
+	 *  reconnects, all of its games are sent. */
+	observe({ status, account }: ConnectionState): Promise<void> | null {
+		const connected = status === 'ready' && account ? `${account.kind}:${account.id}` : null;
+		if (connected === this.#connected) return null;
+		this.#connected = connected;
+		if (!connected || !account) return null;
+		const { storage } = this.#deps;
+		if (account.kind !== 'full') {
+			storage.removeItem(OWNER_KEY);
+			return null;
+		}
+		try {
+			storage.setItem(OWNER_KEY, account.id);
+		} catch {
+			// Storage full: games finished while disconnected stay unclaimed.
+		}
+		return this.flush(true);
+	}
+
+	/** Games finished with no account connected or remembered. On a shared
+	 *  device they could be anyone's, so the player is asked. */
+	unclaimed(): string[] {
+		return this.list().flatMap((q) => (q.account_id === null ? [q.id] : []));
+	}
+
+	/** Give unclaimed games to the connected full account and send them. */
+	async claim(ids: string[]): Promise<void> {
+		const who = this.#deps.signedIn();
+		if (who?.kind !== 'full') return;
+		try {
+			for (const q of this.list()) {
+				if (q.account_id === null && ids.includes(q.id)) {
+					this.#save({ ...q, account_id: who.accountId });
+				}
+			}
+		} catch {
+			// Storage full: the rest stay unclaimed.
+		}
+		await this.flush(true);
+	}
+
+	/** Remove unclaimed games the player doesn't want. */
+	discard(ids: string[]) {
+		for (const id of this.unclaimed()) if (ids.includes(id)) this.#remove(id);
+	}
+
 	/** Send the signed-in account's submissions whose backoff has passed
-	 *  (all of them with `ignoreBackoff`, e.g. on page load or `online`). */
+	 *  (all of them with `ignoreBackoff`, e.g. on page load or `online`).
+	 *  If a flush is already running, another follows it. */
 	flush(ignoreBackoff = false): Promise<void> {
-		this.#flushing ??= this.#flushAll(ignoreBackoff).finally(() => (this.#flushing = null));
+		this.#next = { ignoreBackoff: ignoreBackoff || (this.#next?.ignoreBackoff ?? false) };
+		this.#flushing ??= this.#run().finally(() => (this.#flushing = null));
 		return this.#flushing;
+	}
+
+	async #run() {
+		while (this.#next) {
+			const { ignoreBackoff } = this.#next;
+			this.#next = null;
+			await this.#flushAll(ignoreBackoff);
+		}
 	}
 
 	async #flushAll(ignoreBackoff: boolean) {

@@ -7,6 +7,7 @@ import { meta, type AccountsMeta } from './rest-client';
 
 let client = $state.raw<AccountsClient | null>(null);
 let info = $state.raw<AccountsMeta | null>(null);
+let off = false;
 
 export const accounts = {
 	/** The browser accounts client, or null when accounts are disabled. */
@@ -16,6 +17,11 @@ export const accounts = {
 	/** Server-advertised accounts config, or null when disabled. */
 	get info() {
 		return info;
+	},
+	/** Whether accounts are known to be disabled. False while the server
+	 *  hasn't answered. */
+	get off() {
+		return off;
 	}
 };
 
@@ -48,7 +54,9 @@ export function configureAccounts(meta: AccountsMeta | undefined | null) {
  *  `/api/meta`; an unreachable server disables them. */
 export async function probeAccounts(base: string) {
 	try {
-		configureAccounts((await meta(base)).accounts);
+		const advertised = (await meta(base)).accounts;
+		off = !advertised;
+		configureAccounts(advertised);
 	} catch {
 		configureAccounts(null);
 	}
