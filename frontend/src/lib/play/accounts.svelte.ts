@@ -45,7 +45,7 @@ export function configureAccounts(meta: AccountsMeta | undefined | null) {
 }
 
 /** Whether `base` is this site's own game server. */
-function isOwnServer(base: string): boolean {
+export function isOwnServer(base: string): boolean {
 	return base.trim().replace(/\/+$/, '') === DEFAULT_SERVER_URL;
 }
 

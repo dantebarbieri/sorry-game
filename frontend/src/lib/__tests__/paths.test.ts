@@ -25,7 +25,7 @@ function rootAbsolute(text: string): string[] {
 	for (const match of text.matchAll(paths)) {
 		const before = text.slice(0, match.index);
 		// These add the base path or another address themselves, or are route ids.
-		if (/\b(?:resolve|api|join)\(\s*$|\broute: $|\brpc<[^()]*>\(\s*'[A-Z]+',\s*$/.test(before)) continue;
+		if (/\b(?:resolve|api|join)\(\s*$|\broute: $|\broute\.id === $|\brpc<[^()]*>\(\s*'[A-Z]+',\s*$/.test(before)) continue;
 		found.push(match[0].replace(/^["'`]/, ''));
 	}
 	return found;

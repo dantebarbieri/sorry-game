@@ -1925,3 +1925,304 @@ async fn local_game_submissions_are_rate_limited() {
     let other = env.fake.issuer.issue(&env.claims("Bob"));
     assert_eq!(post_local(&http, addr, Some(&other), &junk).await.0, 422);
 }
+
+// ---------------------------------------------------------------------------
+// Public links to replays
+// ---------------------------------------------------------------------------
+
+/// One HTTP answer: status, headers and raw text.
+async fn ask(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+) -> (u16, reqwest::header::HeaderMap, String) {
+    let url = format!("http://{addr}{path}");
+    let mut req = reqwest::Client::new().request(method.parse().unwrap(), url);
+    if let Some(token) = token {
+        req = req.bearer_auth(token);
+    }
+    let res = req.send().await.unwrap();
+    let (status, headers) = (res.status().as_u16(), res.headers().clone());
+    (status, headers, res.text().await.unwrap())
+}
+
+/// The link after a share request, which must work.
+async fn share(addr: SocketAddr, method: &str, game: Uuid, token: &str) -> Option<String> {
+    let path = format!("/api/replays/{game}/share");
+    let (status, headers, text) = ask(addr, method, &path, Some(token)).await;
+    assert_eq!(status, 200, "{method}: {text}");
+    assert_eq!(headers["cache-control"], "private, no-store");
+    let body: Value = serde_json::from_str(&text).unwrap();
+    body["url"].as_str().map(String::from)
+}
+
+async fn shares(addr: SocketAddr, token: &str) -> Value {
+    let (status, headers, text) = ask(addr, "GET", "/api/shares", Some(token)).await;
+    assert_eq!(status, 200, "{text}");
+    assert_eq!(headers["cache-control"], "private, no-store");
+    serde_json::from_str(&text).unwrap()
+}
+
+/// A started room of `rules` for these people and one Greedy bot.
+async fn table(
+    lobby: &Lobby,
+    rules: &str,
+    people: &[(&str, Option<&game_accounts::auth::Player>)],
+) -> SharedRoom {
+    let seats = people.len() + 1;
+    let (name, account) = people[0];
+    let (code, _, _) = lobby
+        .create_room(name.into(), seats, Some(rules.into()), account)
+        .unwrap();
+    for (name, account) in &people[1..] {
+        lobby
+            .join_room(&code, name.to_string(), *account)
+            .await
+            .unwrap();
+    }
+    let room = lobby.get_room(&code).unwrap();
+    {
+        let mut g = room.lock().await;
+        g.configure_slot(seats - 1, "Bot:Greedy").unwrap();
+        g.start_game().unwrap();
+    }
+    room
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn players_share_a_replay_with_links_of_their_own() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let alice_token = env.fake.issuer.issue(&env.claims("Alice"));
+    let alice = env.accounts.verify(&alice_token).unwrap();
+    let stranger = env.fake.issuer.issue(&env.claims("Mallory"));
+    let mut claims = env.claims("Guest-Gwendolyn");
+    claims.kind = AccountKind::Guest;
+    let guest_token = env.fake.issuer.issue(&claims);
+    let guest = env.accounts.verify(&guest_token).unwrap();
+
+    let people = [("x", Some(&alice)), ("x", Some(&guest)), ("Zebulon", None)];
+    let room = table(&lobby, "PlayOut+Grudges3", &people).await;
+    let (code, bot_name, sessions) = {
+        let g = room.lock().await;
+        let tokens = g.players.iter().filter_map(|p| p.session_token.as_ref());
+        let sessions: Vec<String> = tokens.map(|t| t.to_string()).collect();
+        (g.code.clone(), g.players[3].name.clone(), sessions)
+    };
+    assert_eq!(sessions.len(), 3);
+    let game = local_ref_of(&room).await;
+    let anonymous = table(&lobby, "Standard", &[("Zebulon", None)]).await;
+    let anonymous_game = local_ref_of(&anonymous).await;
+    let (_state, addr) = spawn_state(lobby).await;
+
+    let missing = ask(addr, "GET", "/api/replays/nothing", Some(&alice_token)).await;
+    let refused = async |method: &str, game: Uuid, token: Option<&str>| {
+        let path = format!("/api/replays/{game}/share");
+        let (status, headers, text) = ask(addr, method, &path, token).await;
+        assert_eq!((status, &text), (404, &missing.2), "{method} {token:?}");
+        assert_eq!(headers["cache-control"], "private, no-store");
+    };
+    for method in ["GET", "POST", "DELETE"] {
+        refused(method, game, Some(&alice_token)).await;
+    }
+    play_out(&room).await;
+    play_out(&anonymous).await;
+    for method in ["GET", "POST", "DELETE"] {
+        for token in [None, Some("garbage"), Some(stranger.as_str())] {
+            refused(method, game, token).await;
+        }
+        refused(method, anonymous_game, Some(&alice_token)).await;
+        refused(method, anonymous_game, None).await;
+        refused(method, Uuid::new_v4(), Some(&alice_token)).await;
+    }
+    for token in [None, Some("garbage")] {
+        assert_eq!(ask(addr, "GET", "/api/shares", token).await.0, 401);
+    }
+    assert_eq!(shares(addr, &alice_token).await, json!({ "shares": {} }));
+
+    assert_eq!(share(addr, "GET", game, &alice_token).await, None);
+    let alices = share(addr, "POST", game, &alice_token).await.unwrap();
+    for method in ["POST", "GET"] {
+        let again = share(addr, method, game, &alice_token).await.unwrap();
+        assert_eq!(again, alices);
+    }
+    assert_eq!(share(addr, "GET", game, &guest_token).await, None);
+    let guests = share(addr, "POST", game, &guest_token).await.unwrap();
+    assert_ne!(guests, alices);
+    assert!(!alices.contains(&game.to_string()));
+    for (token, link) in [(&alice_token, &alices), (&guest_token, &guests)] {
+        let expected = json!({ "shares": { game.to_string(): link } });
+        assert_eq!(shares(addr, token).await, expected);
+    }
+    assert_eq!(shares(addr, &stranger).await, json!({ "shares": {} }));
+
+    let everyone = ["Alice", "Guest-Gwendolyn", "Zebulon"];
+    let bot = bot_name.as_str();
+    for (link, seat, names) in [
+        (&alices, 0, ["Alice", "Player 2", "Player 3", bot]),
+        (&guests, 1, ["Player 1", "Guest-Gwendolyn", "Player 3", bot]),
+    ] {
+        let (status, headers, text) = ask(addr, "GET", &format!("/api{link}"), None).await;
+        assert_eq!(status, 200);
+        for (name, value) in game_accounts::share::SHARED_HEADERS {
+            assert_eq!(headers[name], value);
+        }
+        let body: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(body["shared_by"], seat);
+        for (i, name) in names.iter().enumerate() {
+            assert_eq!(body["seats"][i]["display_name"], *name);
+        }
+        assert_eq!(body["seats"][3]["bot_strategy"], "Greedy");
+        assert_eq!(body["history"]["rules_name"], "PlayOut+Grudges3");
+        assert!(body["history"]["turns"].as_array().unwrap().len() > 20);
+
+        let mut secrets = vec![code.clone(), game.to_string(), game.simple().to_string()];
+        secrets.extend(sessions.clone());
+        let bots = env.accounts.client.bots().await.unwrap();
+        let ids = bots.iter().map(|b| b.account_id);
+        secrets.extend(ids.chain([alice.id, guest.id]).map(|id| id.to_string()));
+        let others = everyone.iter().filter(|name| **name != names[seat]);
+        secrets.extend(others.map(|name| name.to_string()));
+        secrets.push("account".into());
+        for secret in secrets {
+            assert!(!text.contains(&secret), "{secret} is in the public copy");
+        }
+    }
+
+    // Stopping one leaves the other, and the old link never comes back.
+    assert_eq!(share(addr, "DELETE", game, &alice_token).await, None);
+    assert_eq!(share(addr, "GET", game, &alice_token).await, None);
+    assert_eq!(shares(addr, &alice_token).await, json!({ "shares": {} }));
+    let status = async |link: &str| ask(addr, "GET", &format!("/api{link}"), None).await.0;
+    assert_eq!((status(&alices).await, status(&guests).await), (404, 200));
+    let renewed = share(addr, "POST", game, &alice_token).await.unwrap();
+    assert_ne!(renewed, alices);
+    assert_eq!((status(&alices).await, status(&renewed).await), (404, 200));
+    let (dead, headers, text) = ask(addr, "GET", &format!("/api{alices}"), None).await;
+    let unknown = format!("/api/shared/{}", "0".repeat(40));
+    let unknown = ask(addr, "GET", &unknown, None).await;
+    assert_eq!((dead, text), (unknown.0, unknown.2));
+    for (name, value) in game_accounts::share::SHARED_HEADERS {
+        assert_eq!(headers[name], value, "also when it does not work");
+    }
+    assert_eq!(status(&format!("/shared/{game}")).await, 404);
+    assert_eq!(status("/unknown").await, 404);
+
+    // While tokens can't be checked, nobody is told the game doesn't exist, and
+    // links go on working. Alice deleting her account ends hers.
+    env.accounts.client.verifier().require_snapshot().unwrap();
+    assert_eq!((status(&renewed).await, status(&guests).await), (200, 200));
+    let path = format!("/api/replays/{game}/share");
+    for path in [path.as_str(), "/api/shares"] {
+        assert_eq!(ask(addr, "GET", path, Some(&alice_token)).await.0, 503);
+    }
+    let apply = |event| {
+        let envelope = EventEnvelope { seq: 0, event };
+        env.accounts.client.apply_event(envelope, unix_now())
+    };
+    let snapshot = AccountsEvent::Snapshot {
+        revoked_sids: vec![],
+        suspended_accounts: vec![],
+        keys: env.fake.issuer.jwks(),
+    };
+    apply(snapshot).await.unwrap();
+    let account_id = alice.id;
+    apply(AccountsEvent::Suspended { account_id })
+        .await
+        .unwrap();
+    assert_eq!((status(&renewed).await, status(&guests).await), (404, 200));
+}
+
+/// A game against the computer that was sent to the player's history is on the
+/// server like any other. The bots' names are the only others in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_browser_game_in_the_history_can_be_shared() {
+    let env = Env::new().await;
+    let (_state, addr) = spawn_state(env.lobby()).await;
+    let http = reqwest::Client::new();
+    let token = env.fake.issuer.issue(&env.claims("Alice"));
+    let client_id = Uuid::new_v4();
+    let body = local_game_body(client_id, 42);
+    let (_, stored) = post_local(&http, addr, Some(&token), &body).await;
+    let game: Uuid = stored["local_ref"].as_str().unwrap().parse().unwrap();
+    let link = share(addr, "POST", game, &token).await.unwrap();
+    let (status, _, text) = ask(addr, "GET", &format!("/api{link}"), None).await;
+    assert_eq!(status, 200);
+    let copy: Value = serde_json::from_str(&text).unwrap();
+    let seat = |i: usize| {
+        (
+            &copy["seats"][i]["display_name"],
+            &copy["seats"][i]["symbol"],
+        )
+    };
+    assert_eq!(seat(0), (&json!("Alice"), &json!("Red")));
+    assert_eq!(seat(1), (&json!("Mia"), &json!("Yellow")));
+    assert_eq!(seat(2), (&json!("Leo"), &json!("Green")));
+    for secret in [client_id.to_string(), game.to_string(), "wasm-test".into()] {
+        assert!(!text.contains(&secret));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_replay_is_not_shared_but_its_link_can_be_stopped() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let token = env.fake.issuer.issue(&env.claims("Alice"));
+    let alice = env.accounts.verify(&token).unwrap();
+    let room = table(&lobby, "Standard", &[("x", Some(&alice))]).await;
+    let game = local_ref_of(&room).await;
+    play_out(&room).await;
+    let (_state, addr) = spawn_state(lobby).await;
+    let link = share(addr, "POST", game, &token).await.unwrap();
+
+    let db = rusqlite::Connection::open(env.dir.path().join("game.db")).unwrap();
+    db.execute("UPDATE game_replays SET bundle = CAST('{}' AS BLOB)", [])
+        .unwrap();
+    let (status, headers, text) = ask(addr, "GET", &format!("/api{link}"), None).await;
+    assert_eq!(status, 422);
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(text.contains("another version"));
+    assert_eq!(share(addr, "GET", game, &token).await, Some(link));
+    assert_eq!(share(addr, "DELETE", game, &token).await, None);
+    let path = format!("/api/replays/{game}/share");
+    for method in ["GET", "POST"] {
+        assert_eq!(ask(addr, method, &path, Some(&token)).await.0, 404);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_without_accounts_shares_nothing() {
+    let lobby = Lobby::with_store(10, Arc::new(Store::open_in_memory().unwrap()));
+    let (_state, addr) = spawn_state(lobby).await;
+    let game = format!("/api/replays/{}/share", Uuid::new_v4());
+    let link = format!("/api/shared/{}", "0".repeat(40));
+    for path in ["/api/shares", &game, &link] {
+        assert_eq!(ask(addr, "GET", path, Some("token")).await.0, 404);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replay_links_are_rate_limited() {
+    use sorry_server::limits::{MAX_SHARED_VIEWS, MAX_SHARES};
+    let env = Env::new().await;
+    let (_state, addr) = spawn_state(env.lobby()).await;
+    let http = reqwest::Client::new();
+    let view = format!("/api/shared/{}", "0".repeat(40));
+    let change = format!("/api/replays/{}/share", Uuid::new_v4());
+    for (method, path, limit) in [
+        ("GET", view, MAX_SHARED_VIEWS),
+        ("POST", change, MAX_SHARES),
+    ] {
+        let from = async |ip: &str| {
+            let req = http.request(method.parse().unwrap(), format!("http://{addr}{path}"));
+            let res = req.header("x-forwarded-for", ip).send().await.unwrap();
+            res.status().as_u16()
+        };
+        for _ in 0..limit {
+            assert_eq!(from("8.8.8.8").await, 404);
+        }
+        assert_eq!(from("8.8.8.8").await, 429);
+        assert_eq!(from("9.9.9.9").await, 404);
+    }
+}

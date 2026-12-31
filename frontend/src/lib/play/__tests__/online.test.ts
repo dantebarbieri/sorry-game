@@ -159,7 +159,7 @@ describe('seatTakenOver', () => {
 			bundle({ history: { turns: [], strategy_names: ['Human', 'Human', 'Greedy'] } })
 		);
 		const at = (seat: number, bot_strategy?: string) =>
-			seatTakenOver(b, { seat, display_name: 'Dana', symbol: 'Red', bot_strategy });
+			seatTakenOver(b.history, { seat, display_name: 'Dana', symbol: 'Red', bot_strategy });
 		expect(at(0)).toBe(false);
 		expect(at(1, 'Greedy')).toBe(true);
 		expect(at(2, 'Greedy')).toBe(false);

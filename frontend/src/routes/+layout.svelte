@@ -23,11 +23,15 @@
 
 	const theme: ThemeStore = provideTheme(createThemeStore());
 
+	/** Shared replays are for everyone: that page doesn't ask who is looking. */
+	const shared = $derived(page.route.id === '/shared/[token]');
+
 	// Retry queued local-game history on load, sign-in, `online` and when
 	// the tab becomes visible.
-	$effect(() => installLocalHistory());
+	$effect(() => (shared ? undefined : installLocalHistory()));
 	$effect(() => {
 		void accounts.client;
+		if (shared) return;
 		return watchAccount();
 	});
 
@@ -100,8 +104,10 @@
 				</button>
 			{/each}
 		</div>
-		<AccountHeader />
-		<HistoryPrompt />
+		{#if !shared}
+			<AccountHeader />
+			<HistoryPrompt />
+		{/if}
 	</header>
 
 	<main>
@@ -116,6 +122,26 @@
 		background: #0e141c;
 		color: #e8ecf2;
 		font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+	}
+
+	/* The share dialog (`ShareReplay.svelte`) is outside `.app`. */
+	:global(:root) {
+		--share-surface: #141c28;
+		--share-text: #e8ecf2;
+		--share-muted: #a9b3c2;
+		--share-line: #66758c;
+		--share-accent: #f6c454;
+		--share-on-accent: #1b1710;
+		--share-error: #ffacb4;
+	}
+	:global(:root:has(.app[data-skin='light'])) {
+		--share-surface: #faf4e0;
+		--share-text: #23201a;
+		--share-muted: #5f5848;
+		--share-line: #857c65;
+		--share-accent: #8a5a00;
+		--share-on-accent: #fff;
+		--share-error: #a52735;
 	}
 
 	:global(*) {

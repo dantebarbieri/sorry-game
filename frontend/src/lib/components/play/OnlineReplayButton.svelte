@@ -1,10 +1,11 @@
 <script lang="ts">
 	import ReplayDrawer from '#lib/components/sim/ReplayDrawer.svelte';
+	import ShareReplay from './ShareReplay.svelte';
 	import type { GameHistory } from '#lib/board/actions.ts';
 	import { replayPath } from '#lib/links.ts';
 	import { DEFAULT_SERVER_URL, fetchReplayBundle } from '#lib/play/rest-client.ts';
-	import { bundleSeatSides } from '#lib/play/replay-bundle.ts';
-	import { gameToken } from '#lib/play/accounts.svelte.ts';
+	import { replaySeatSides } from '#lib/play/replay-bundle.ts';
+	import { gameToken, isOwnServer } from '#lib/play/accounts.svelte.ts';
 
 	interface Props {
 		replayRef: string;
@@ -24,7 +25,7 @@
 		try {
 			const base = baseUrl ?? DEFAULT_SERVER_URL;
 			const bundle = await fetchReplayBundle(replayRef, base, await gameToken(base));
-			seatSides = bundleSeatSides(bundle);
+			seatSides = replaySeatSides(bundle.header.seats);
 			history = bundle.history;
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
@@ -39,6 +40,10 @@
 </button>
 
 <a href={replayPath(replayRef)}>Replay link</a>
+
+{#if !baseUrl || isOwnServer(baseUrl)}
+	<ShareReplay {replayRef} />
+{/if}
 
 {#if history}
 	<ReplayDrawer {history} {seatSides} onClose={() => (history = null)} />

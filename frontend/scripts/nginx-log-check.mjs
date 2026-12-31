@@ -25,13 +25,15 @@ async function freePort() {
 	return port;
 }
 
-/** Sends `text` as it is, and resolves with the status it gets. */
+/** Sends `text` as it is, and resolves with the status and headers it gets. */
 function send(port, text) {
 	return new Promise((resolve, reject) => {
 		let answer = '';
 		const socket = net.connect(port, '127.0.0.1', () => socket.write(text));
 		socket.on('data', (data) => (answer += data));
-		socket.on('close', () => resolve(Number(answer.split(' ')[1])));
+		socket.on('close', () =>
+			resolve({ status: Number(answer.split(' ')[1]), head: answer.split('\r\n\r\n')[0].toLowerCase() })
+		);
 		socket.on('error', reject);
 	});
 }
@@ -72,12 +74,12 @@ try {
 		console.error(`nginx did not start: ${error.message}`);
 		process.exit(1);
 	});
-	for (let i = 0; i < 50 && !(await send(port, get('/')).catch(() => 0)); i++) {
+	for (let i = 0; i < 50 && !(await send(port, get('/')).catch(() => null)); i++) {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
 
 	const answers = async (status, what, text) => {
-		const got = await send(port, text);
+		const { status: got } = await send(port, text);
 		check(got === status, `${what}: ${got}`);
 	};
 	for (const base of ['', '/sorry']) {
@@ -85,6 +87,27 @@ try {
 		await answers(200, `${base} shared page`, get(`${base}/shared/${SECRET}`));
 		await answers(200, `${base} shared page with more after it`, get(`${base}/shared/${SECRET}/x?y=${SECRET}`));
 		await answers(404, `${base} shared replay the server refuses`, get(`${base}/api/shared/${SECRET}`));
+		await answers(200, `${base} shared page, encoded`, get(`${base}/%73hared/${SECRET}`));
+		await answers(200, `${base} shared page, encoded slash`, get(`${base}/shared%2F${SECRET}`));
+
+		const token = '0123456789abcdef0123456789abcdef01234567';
+		const link = `\r\nlink: </sorry/api/shared/${token}>; rel="alternate"; type="application/json"`;
+		const { head } = await send(port, get(`${base}/shared/${token}?x`));
+		for (const header of [
+			'cache-control: no-store',
+			'referrer-policy: no-referrer',
+			'x-content-type-options: nosniff',
+			'x-robots-tag: noindex, nofollow, noarchive'
+		]) {
+			check(head.includes(`\r\n${header}`), `${base} shared page has ${header}`);
+		}
+		check(head.includes(link), `${base} shared page points to its data`);
+		for (const bad of [token.slice(1), `${token}0`, `${token}%0d%0aX-Evil:%201`]) {
+			const { head } = await send(port, get(`${base}/shared/${bad}`));
+			check(!/\r\n(link|x-evil):/.test(head), `${base} no link header for ${bad.slice(35)}`);
+		}
+		const { head: other } = await send(port, get(`${base}/play`));
+		check(!other.includes('x-robots-tag'), `${base} other pages can be found`);
 	}
 	await answers(404, 'missing build file', get(`/_app/x.js?token=${SECRET}`));
 	await answers(413, 'body too large', get(ws, 'Content-Length: 9999999\r\n'));

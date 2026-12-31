@@ -4,11 +4,12 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import BotBadge from '#lib/components/play/BotBadge.svelte';
+	import ShareReplay from '#lib/components/play/ShareReplay.svelte';
 	import ReplayDrawer from '#lib/components/sim/ReplayDrawer.svelte';
+	import ReplaySeats from '#lib/components/sim/ReplaySeats.svelte';
 	import { accounts, accountsAnswered, gameToken, probeAccounts } from '#lib/play/accounts.svelte.ts';
 	import { DEFAULT_SERVER_URL } from '#lib/play/rest-client.ts';
-	import { bundleSeatSides, seatTakenOver } from '#lib/play/replay-bundle.ts';
+	import { replaySeatSides } from '#lib/play/replay-bundle.ts';
 	import { loadReplay, type ReplayLoad } from '#lib/play/replay-loader.ts';
 
 	const ref = $derived(page.params.id ?? '');
@@ -58,25 +59,13 @@
 	{:else if result.kind === 'ok'}
 		{@const bundle = result.bundle}
 		<ReplayDrawer
-			history={result.bundle.history}
-			seatSides={bundleSeatSides(result.bundle)}
+			history={bundle.history}
+			seatSides={replaySeatSides(bundle.header.seats)}
 			onClose={() => goto(resolve('/play'))}
 		>
 			{#snippet players()}
-				<ul class="seats">
-					{#each bundle.header.seats as seat (seat.seat)}
-						<li>
-							{seat.symbol}: {seat.display_name}
-							{#if seat.bot_strategy}
-								<BotBadge
-									name={seat.display_name}
-									strategy={seat.bot_strategy}
-									takenOver={seatTakenOver(bundle, seat)}
-								/>
-							{/if}
-						</li>
-					{/each}
-				</ul>
+				<ReplaySeats seats={bundle.header.seats} history={bundle.history} />
+				<div><ShareReplay replayRef={ref} /></div>
 			{/snippet}
 		</ReplayDrawer>
 	{:else if result.kind === 'sign-in'}
@@ -99,15 +88,6 @@
 <style>
 	.replay-page {
 		padding: 1.5rem;
-	}
-	.seats {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		align-items: center;
-		gap: 0.25rem 1rem;
-		flex-wrap: wrap;
 	}
 	.hint {
 		opacity: 0.7;

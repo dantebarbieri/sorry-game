@@ -39,11 +39,25 @@ export interface ReplayBundle {
 	history: GameHistory;
 }
 
+/** The public copy behind a `/shared/{token}` link (`sorry-server`'s
+ *  `shared.rs`). Only the sharer and the bots have their own names in it. */
+export interface SharedReplay {
+	replay_format: number;
+	game: 'sorry';
+	rules_rev: number;
+	/** The seat of whoever made the link. */
+	shared_by: number;
+	seats: PublicSeat[];
+	history: GameHistory;
+}
+
+export type PublicSeat = Omit<ReplaySeat, 'account_id'>;
+
 const SIDE_SYMBOLS = ['Red', 'Blue', 'Yellow', 'Green'];
 
-/** Board color (side index) of each player in a bundle. */
-export function bundleSeatSides(bundle: ReplayBundle): number[] {
-	return bundle.header.seats.map((s) => {
+/** Board color (side index) of each player in a replay. */
+export function replaySeatSides(seats: PublicSeat[]): number[] {
+	return seats.map((s) => {
 		const side = SIDE_SYMBOLS.indexOf(s.symbol);
 		return side < 0 ? s.seat : side;
 	});
@@ -51,8 +65,8 @@ export function bundleSeatSides(bundle: ReplayBundle): number[] {
 
 /** Whether a bot finished for the person in this seat. The history keeps
  *  who each seat started with. */
-export function seatTakenOver(bundle: ReplayBundle, seat: ReplaySeat): boolean {
-	return !!seat.bot_strategy && bundle.history.strategy_names?.[seat.seat] === 'Human';
+export function seatTakenOver(history: GameHistory, seat: PublicSeat): boolean {
+	return !!seat.bot_strategy && history.strategy_names?.[seat.seat] === 'Human';
 }
 
 /** Validate a decoded bundle. Throws on anything the viewer can't render. */

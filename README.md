@@ -16,6 +16,7 @@ A web-based [Sorry!](https://en.wikipedia.org/wiki/Sorry!_(game)) board game —
 - **Interactive local play** (`/renderer-probe`) — click or keyboard-navigate your pawn and its highlighted legal destinations; the engine validates every action. Handles Sorry! bumps, 11-Swap, 7-Splits with a two-step on-board picker, and an 11 "may" Pass election. ARIA live region announces every turn.
 - **Per-seat viewer** with animated camera rotation to that seat's edge view (500 ms ease).
 - **Replay** (`/replay/{local_ref}`, legacy `/replay?ref=`) — a finished online game's stored replay bundle (participants only for account games; see `docs` in game-accounts `history.md`). The simulator's per-game replay runs a simulated game entirely client-side, steps forward / back / scrubs through every play with animation, auto-play, and a final placement readout. Pure TS reducer, no WASM calls mid-replay.
+- **Shared replays** (`/shared/{token}`) — anyone who played a finished online game with an account can turn its replay into a public link, and turn it off again. See [Shared replays](#shared-replays).
 - **Play Out variant** — an alternate ruleset that continues after the first finisher so the game resolves full placement order.
 - **Party links** (`/party/{uuid}`) — everyone who opens the same link lands in one online room: the first person creates it (Standard, 4 seats), later ones join it. No account needed.
 - **Holding Grudges variation** — hold a hand of 1–5 cards (3 suggested): draw one, then play any card you hold. A 2 repeats the turn. Combines with Standard or Play Out, locally, online and in the simulator. Unrated.
@@ -89,9 +90,9 @@ cd frontend && pnpm check      # svelte-check / TypeScript
 cd frontend && pnpm test       # vitest unit tests for the replay reducer + cursor
 ```
 
-`pnpm check:browser` plays through the production build in a real browser, behind a proxy that removes `/sorry` as the public one does. CI doesn't run it. It needs `pnpm build`, `cargo build -p sorry-server` and, once, `pnpm exec playwright install chromium webkit`. Add `--browser webkit` for WebKit.
+`pnpm check:browser` plays through the production build in a real browser, behind a proxy that removes `/sorry` as the public one does. CI runs only its checks of shared replays (`--only shares`). It needs `pnpm build`, `cargo build -p sorry-server` and, once, `pnpm exec playwright install chromium webkit`. Add `--browser webkit` for WebKit.
 
-`pnpm check:nginx` runs `docker/nginx.conf` in a local nginx (`NGINX_BIN` names the binary, default `nginx`) and checks that no seat token or shared replay link reaches its logs. CI runs it.
+`pnpm check:nginx` runs `docker/nginx.conf` in a local nginx (`NGINX_BIN` names the binary, default `nginx`) and checks that no seat token or shared replay link reaches its logs, and that shared replays have their own headers. CI runs it.
 
 ## Shared accounts (optional)
 
@@ -118,6 +119,18 @@ Behavior when enabled:
 - **Matchmaking** (design §10.2): signed-in players can queue for a rated (`sorry:ffa4-playout`, full accounts only) or casual (`sorry:casual-playout`) match from the online landing page. Accounts sends the server a `create_room` request; the server opens a Play Out room with the matched seats reserved (casual matches may fill the rest with bots; a rated request with a bot seat is refused with `bot_present`), and starts it (reporting `open_match` with the request id) once every matched player has joined. Rooms nobody fills by `join_deadline`, or that accounts cancels, are closed. Match links and turn alerts (`/rooms/{code}`) open the room through `/play?room={code}` and return the signed-in player to their seat, on any device. Signed out, the page offers **Sign in** and comes back. A seat taken by name in another room is only given up if the player says so. While in a room, the page's address is `/rooms/{code}`.
 - Each turn change posts a turn snapshot, and connected players report presence every 20 s. Realtime turn timers restart in full after a server restart, and quiesce pauses are credited back.
 - **Local games vs the computer** (`/play` Local mode, one human seat) are saved to the signed-in full account's history: the browser queues the finished game in `localStorage` and posts it to `POST /api/history/local`, which replays it with the server engine, stores it with its replay and reports it (casual, unrated, facet `mode: local`). If nobody is signed in when the game ends, or accounts can't be reached, the game waits in the browser for the full account last connected there and is sent as soon as that account connects. If there is none, or the last one signed out, the next full account to connect is asked whether to add it. Guests, pass-and-play and unfinished games aren't recorded. See "Browser-played games" in game-accounts `docs/history.md`.
+
+### Shared replays
+
+"Share replay", on a finished online game and on `/replay/{local_ref}`, makes a link that anyone can open, `/shared/{token}`. The rules, the endpoints and how a deleted account ends its links are in [`replay-links.md`](https://github.com/dantebarbieri/game-accounts/blob/main/docs/replay-links.md) of game-accounts. Links are kept in the `replay_shares` table of `game.db`, which the accounts crate creates and older versions ignore.
+
+- `sorry-server/src/shared.rs` builds the public copy from an allowlist. It reads only the parts of a stored bundle it names, takes names from the game's record, and takes `GameHistory` apart field by field, so a new field there doesn't compile until someone decides whether to publish it. Only the sharer and the bots are named. A person who forfeited to a bot stays hidden.
+- The copy leaves out the bundle's `steps`, `header.config` and `engine_build`: the viewer plays `history`, which has every card and move.
+- Every hand is shown. In Holding Grudges those were hidden during the game; without hands, every card was already played face up.
+- A replay this version can't play (another `replay_format` or `rules_rev`) can't be shared, and a link to one says so.
+- Games that are only in the browser can't be shared. One that was sent to the player's history can be, from its replay page.
+- Each address may change 120 links and open 300 shared replays in 10 minutes. The address is the last public one in `X-Forwarded-For`, which nginx sets.
+- The page needs no account and shows no account header. The site has no service worker, so nothing keeps a copy.
 
 ### Deploy admin commands
 

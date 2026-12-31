@@ -5,15 +5,15 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@danteb/accounts-client': file:vendor/danteb-accounts-client-0.3.1.tgz
+  '@danteb/accounts-client': file:vendor/danteb-accounts-client-0.4.0.tgz
 
 importers:
 
   .:
     dependencies:
       '@danteb/accounts-client':
-        specifier: file:vendor/danteb-accounts-client-0.3.1.tgz
-        version: file:vendor/danteb-accounts-client-0.3.1.tgz
+        specifier: file:vendor/danteb-accounts-client-0.4.0.tgz
+        version: file:vendor/danteb-accounts-client-0.4.0.tgz
       three:
         specifier: ^0.170.0
         version: 0.170.0
@@ -54,9 +54,9 @@ importers:
 
 packages:
 
-  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.3.1.tgz':
-    resolution: {integrity: sha512-gINe38FS0JxHOJS6b7FTvjmVdREx7hhOSasqH7dlR2aFfBSaHP29+yuYnOJRgdQXoygXmyuFo/EvUVMKcr5tLQ==, tarball: file:vendor/danteb-accounts-client-0.3.1.tgz}
-    version: 0.3.1
+  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.4.0.tgz':
+    resolution: {integrity: sha512-o9caqVfmA8cAf40udAoYE9/XYRhc7SZhH54tYw1Z9G6snBCtqLIInHoRHWK6o02J78pDU4dyc7+a8KlUAvKxgQ==, tarball: file:vendor/danteb-accounts-client-0.4.0.tgz}
+    version: 0.4.0
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -635,7 +635,7 @@ packages:
 
 snapshots:
 
-  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.3.1.tgz': {}
+  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.4.0.tgz': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
