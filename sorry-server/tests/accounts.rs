@@ -26,7 +26,7 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::protocol::Message;
 use uuid::Uuid;
 
-const ISSUER: &str = "https://accounts.danteb.com";
+const ISSUER: &str = "https://games.danteb.com";
 
 struct Env {
     dir: tempfile::TempDir,
@@ -854,6 +854,246 @@ async fn queue_room_opens_with_accounts_once_everyone_joins() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(turn, "turn snapshot posted: {:?}", env.fake.calls());
+}
+
+/// Anything in the header but a good sign-in: garbage, empty, not a Bearer
+/// token, expired, or for another game.
+fn bad_sign_ins(env: &Env) -> Vec<String> {
+    let mut expired = env.claims("Old");
+    expired.iat -= 7200;
+    expired.exp -= 7200;
+    let mut other_game = env.claims("Old");
+    other_game.aud = "skyjo".into();
+    vec![
+        "Bearer garbage".into(),
+        "Bearer ".into(),
+        String::new(),
+        "Basic YTpi".into(),
+        format!("Bearer {}", env.fake.issuer.issue(&expired)),
+        format!("Bearer {}", env.fake.issuer.issue(&other_game)),
+    ]
+}
+
+async fn post(addr: SocketAddr, path: &str, body: Value, auth: Option<&str>) -> (u16, Value) {
+    let mut req = reqwest::Client::new()
+        .post(format!("http://{addr}/api{path}"))
+        .json(&body);
+    if let Some(auth) = auth {
+        req = req.header("authorization", auth);
+    }
+    let res = req.send().await.unwrap();
+    let status = res.status().as_u16();
+    let text = res.text().await.unwrap();
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(Value::String(text)),
+    )
+}
+
+async fn open_seat(addr: SocketAddr, code: &str, seat: &Value) -> Ws {
+    let token = seat["session_token"].as_str().unwrap();
+    let url = format!("ws://{addr}/api/rooms/{code}/ws?token={token}");
+    connect_async(&url).await.unwrap().0
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn casual_rooms_are_created_joined_and_resumed_by_name() {
+    let env = Env::new().await;
+    let (state, addr) = spawn_state(env.lobby()).await;
+    let (status, ann) = post(
+        addr,
+        "/rooms",
+        json!({"player_name": "Ann", "num_players": 2}),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{ann}");
+    let code = ann["room_code"].as_str().unwrap().to_string();
+    let join = format!("/rooms/{code}/join");
+    let (status, bo) = post(addr, &join, json!({"player_name": "Bo"}), None).await;
+    assert_eq!((status, &bo["player_index"]), (200, &json!(1)));
+
+    let mut a = open_seat(addr, &code, &ann).await;
+    let mut b = open_seat(addr, &code, &bo).await;
+    wait_for(&mut b, "RoomState").await;
+    a.send(Message::Text(json!({"type": "StartGame"}).to_string()))
+        .await
+        .unwrap();
+    wait_for(&mut b, "GameState").await;
+
+    // The seat's own token is enough to come back mid-game.
+    drop(b);
+    let mut b = open_seat(addr, &code, &bo).await;
+    assert_eq!(wait_for(&mut b, "GameState").await["state"]["viewer"], 1);
+    let players = wait_for(&mut b, "RoomState").await["state"]["players"].clone();
+    assert_eq!(
+        (&players[0]["name"], &players[1]["name"]),
+        (&json!("Ann"), &json!("Bo"))
+    );
+
+    // Nobody had an account, so accounts never hears of it and anyone with
+    // the link can watch it.
+    let room = state.lobby.get_room(&code).unwrap();
+    let local_ref = local_ref_of(&room).await;
+    play_out(&room).await;
+    env.deliver().await;
+    assert!(env.fake.match_state(local_ref).is_none());
+    assert_eq!(env.fake.history_count(), 0);
+    assert_eq!(room.lock().await.lobby_state().last_replay_seats, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bad_sign_in_is_refused_rather_than_seated_by_name() {
+    let env = Env::new().await;
+    let (state, addr) = spawn_state(env.lobby()).await;
+    let body = json!({"player_name": "Ann", "num_players": 2});
+    let (_, ann) = post(addr, "/rooms", body.clone(), None).await;
+    let code = ann["room_code"].as_str().unwrap();
+    let party = format!("/party/{}", Uuid::new_v4());
+    for auth in bad_sign_ins(&env) {
+        for path in ["/rooms", &format!("/rooms/{code}/join"), &party] {
+            let (status, _) = post(addr, path, body.clone(), Some(&auth)).await;
+            assert_eq!(status, 401, "{path} {auth:?}");
+        }
+    }
+    assert_eq!(state.lobby.rooms.len(), 1);
+    // The seat is still free.
+    let (status, _) = post(addr, &format!("/rooms/{code}/join"), body, None).await;
+    assert_eq!(status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn matched_rooms_my_rooms_and_history_need_an_account() {
+    let env = Env::new().await;
+    let (state, addr) = spawn_state(env.lobby()).await;
+    let (_, ann) = post(
+        addr,
+        "/rooms",
+        json!({"player_name": "Ann", "num_players": 2}),
+        None,
+    )
+    .await;
+    let http = reqwest::Client::new();
+    let mine = format!("http://{addr}/api/me/rooms");
+    assert_eq!(http.get(&mine).send().await.unwrap().status(), 401);
+    let seat = ann["session_token"].as_str().unwrap();
+    let res = http.get(&mine).bearer_auth(seat).send().await.unwrap();
+    assert_eq!(res.status(), 401, "a seat's token is no sign-in");
+    let (status, _) = post(addr, "/history/local", json!({}), None).await;
+    assert_eq!(status, 401);
+
+    let (alice, bob) = (env.claims("Alice"), env.claims("Bob"));
+    let event = create_room_event(
+        Uuid::new_v4(),
+        &[alice.sub, bob.sub],
+        &[
+            env.accounts.bot_account("Greedy").unwrap(),
+            env.accounts.bot_account("Random").unwrap(),
+        ],
+        CASUAL_POOL,
+        false,
+        None,
+    );
+    sorry_server::queue::handle_event(&state, &env.accounts, event).await;
+    let code = acks(&env)[0].1["room_code"].as_str().unwrap().to_string();
+    let join = format!("/rooms/{code}/join");
+    let refused = |name: &'static str| post(addr, &join, json!({ "player_name": name }), None);
+    let (status, why) = refused("Alice").await;
+    assert_eq!(status, 400);
+    assert!(why.as_str().unwrap().contains("reserved"), "{why}");
+    // Nor once a matched player has arrived.
+    let token = env.fake.issuer.issue(&alice);
+    let mut a = join_queue_seat(&http, addr, &code, &token).await;
+    wait_for(&mut a, "RoomState").await;
+    assert_eq!(refused("Bob").await.0, 400);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_seat_is_only_resumed_by_its_account() {
+    let env = Env::new().await;
+    let (state, addr) = spawn_state(env.lobby()).await;
+    let token = env.fake.issuer.issue(&env.claims("Alice"));
+    let auth = format!("Bearer {token}");
+    let body = json!({"player_name": "ignored", "num_players": 2});
+    let (_, seat) = post(addr, "/rooms", body, Some(&auth)).await;
+    let code = seat["room_code"].as_str().unwrap();
+    let join = format!("/rooms/{code}/join");
+
+    // Alice's name gets the free seat, and then nothing.
+    let name = json!({"player_name": "Alice"});
+    let (_, other) = post(addr, &join, name.clone(), None).await;
+    assert_eq!(other["player_index"], 1);
+    assert_eq!(post(addr, &join, name.clone(), None).await.0, 400);
+
+    // Alice's seat token without her sign-in doesn't open the seat.
+    let mut ws = open_seat(addr, code, &seat).await;
+    ws.send(Message::Text(json!({"type": "Ping"}).to_string()))
+        .await
+        .unwrap();
+    assert_eq!(recv(&mut ws).await.unwrap_err(), 1008);
+
+    // The seat is still hers, also in the middle of the game.
+    let room = state.lobby.get_room(code).unwrap();
+    room.lock().await.start_game().unwrap();
+    let (_, again) = post(addr, &join, name, Some(&auth)).await;
+    assert_eq!(again["session_token"], seat["session_token"]);
+    let mut ws = hello(addr, code, seat["session_token"].as_str().unwrap(), &token).await;
+    assert_eq!(wait_for(&mut ws, "GameState").await["state"]["viewer"], 0);
+}
+
+/// While the server has lost touch with accounts it can't check anyone. That
+/// must not look like a bad sign-in, or players would stop trying to return.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_seat_can_be_retried_while_accounts_reconnects() {
+    let env = Env::new().await;
+    let (_state, addr) = spawn_state(env.lobby()).await;
+    let token = env.fake.issuer.issue(&env.claims("Alice"));
+    let auth = format!("Bearer {token}");
+    let body = json!({"player_name": "Alice", "num_players": 2});
+    let (_, seat) = post(addr, "/rooms", body.clone(), Some(&auth)).await;
+    let code = seat["room_code"].as_str().unwrap();
+
+    env.accounts.client.verifier().require_snapshot().unwrap();
+    let mut ws = hello(addr, code, seat["session_token"].as_str().unwrap(), &token).await;
+    assert_eq!(recv(&mut ws).await.unwrap_err(), 1013);
+    assert_eq!(post(addr, "/rooms", body.clone(), Some(&auth)).await.0, 503);
+    assert_eq!(post(addr, "/rooms", body, None).await.0, 200);
+}
+
+/// Someone who played by name against an account can't open the replay, so the
+/// room tells their page not to offer it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replay_is_only_offered_to_seats_that_can_open_it() {
+    let env = Env::new().await;
+    let (state, addr) = spawn_state(env.lobby()).await;
+    let auth = format!("Bearer {}", env.fake.issuer.issue(&env.claims("Alice")));
+    let body = json!({"player_name": "Bo", "num_players": 3});
+    let (_, bo) = post(addr, "/rooms", body.clone(), None).await;
+    let code = bo["room_code"].as_str().unwrap();
+    post(addr, &format!("/rooms/{code}/join"), body, Some(&auth)).await;
+    let room = state.lobby.get_room(code).unwrap();
+    {
+        let mut g = room.lock().await;
+        g.configure_slot(2, "Bot:Greedy").unwrap();
+        g.start_game().unwrap();
+        assert_eq!(g.lobby_state().last_replay_seats, None);
+    }
+    play_out(&room).await;
+    let replay = {
+        let mut g = room.lock().await;
+        let over = g.lobby_state();
+        assert_eq!(over.last_replay_seats, Some(vec![1]));
+        // It follows the player to another color.
+        g.return_to_lobby().unwrap();
+        g.take_slot(1, 2).unwrap();
+        assert_eq!(g.lobby_state().last_replay_seats, Some(vec![2]));
+        over.last_replay_ref.unwrap()
+    };
+    let url = format!("http://{addr}/api/replays/{replay}");
+    let http = reqwest::Client::new();
+    assert_eq!(http.get(&url).send().await.unwrap().status(), 404);
+    let hers = http.get(&url).header("authorization", &auth).send().await;
+    assert_eq!(hers.unwrap().status(), 200);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

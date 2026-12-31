@@ -14,6 +14,8 @@ export type Session = {
 	role: OnlineRole;
 	/** Seat index for players, spectator index for spectators. */
 	index: number;
+	/** The seat was taken signed in, so only that account can return to it. */
+	account?: boolean;
 	/** Set when a party link led here, to get back in if the seat is lost. */
 	party?: {
 		id: string;

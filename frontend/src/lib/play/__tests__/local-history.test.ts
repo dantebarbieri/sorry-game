@@ -83,7 +83,7 @@ function setup(opts: {
 		now: () => now,
 		signedIn: () => signedIn,
 		accountsOff: () => opts.accountsOff ?? false,
-		onSaved: (_id, url) => saved.push(url)
+		onSaved: (_id, ref) => saved.push(ref)
 	});
 	return {
 		storage,
@@ -98,9 +98,9 @@ function setup(opts: {
 			signedIn = { accountId: id, kind, token };
 			return queue.observe({ status, account: { id, kind } });
 		},
-		disconnect: () => {
+		disconnect: (status = 'unavailable') => {
 			signedIn = null;
-			return queue.observe({ status: 'unavailable', account: null });
+			return queue.observe({ status, account: null });
 		}
 	};
 }
@@ -142,7 +142,7 @@ describe('LocalHistoryQueue', () => {
 		let storedDuringSend = false;
 		t.fetch.mockImplementationOnce(async () => {
 			storedDuringSend = t.storage.getItem(KEY_PREFIX + 'g1') !== null;
-			return new Response(JSON.stringify({ status: 'stored', replay_url: '/replay/r' }), {
+			return new Response(JSON.stringify({ status: 'stored', local_ref: 'r' }), {
 				status: 200
 			});
 		});
@@ -150,7 +150,7 @@ describe('LocalHistoryQueue', () => {
 		await t.queue.flush();
 		expect(storedDuringSend).toBe(true);
 		expect(t.queue.list()).toEqual([]);
-		expect(t.saved).toEqual(['/replay/r']);
+		expect(t.saved).toEqual(['r']);
 		const [url, init] = t.fetch.mock.calls[0];
 		expect(url).toBe('http://game/api/history/local');
 		expect((init!.headers as Record<string, string>).authorization).toBe('Bearer tok');
@@ -270,7 +270,7 @@ describe('connecting after a game', () => {
 		await t.queue.flush();
 		expect(t.queue.isWaiting('g')).toBe(true);
 		await t.connect();
-		expect(t.saved).toEqual(['/replay/ref']);
+		expect(t.saved).toEqual(['ref']);
 		const bodies = t.fetch.mock.calls.map(([, init]) => init!.body);
 		expect(new Set(bodies).size).toBe(1);
 	});
@@ -294,6 +294,16 @@ describe('connecting after a game', () => {
 		expect(t.fetch).not.toHaveBeenCalled();
 		await t.connect();
 		expect(sentIds(t)).toEqual(['g']);
+	});
+
+	it('asks whose a game is when it was finished after signing out', async () => {
+		const t = setup({});
+		await t.connect();
+		await t.disconnect('ready');
+		expect(t.queue.enqueue(buildSubmission(game('g')))).toBe(true);
+		expect(t.queue.unclaimed()).toEqual(['g']);
+		await t.connect();
+		expect(t.fetch).not.toHaveBeenCalled();
 	});
 
 	it('keeps unclaimed games past a guest, and sends once a full account accepts', async () => {

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { boardView, type BoardViewMode } from '#lib/board/view-mode.svelte.ts';
 	import { ALL_GAMES_URL } from '#lib/links.ts';
@@ -31,11 +32,11 @@
 	});
 
 	const navLinks = [
-		{ href: '/', label: 'Home' },
-		{ href: '/rules', label: 'Rules' },
-		{ href: '/play', label: 'Play' },
-		{ href: '/simulate', label: 'Simulate' }
-	];
+		{ route: '/', label: 'Home' },
+		{ route: '/rules', label: 'Rules' },
+		{ route: '/play', label: 'Play' },
+		{ route: '/simulate', label: 'Simulate' }
+	] as const;
 
 	const themeOptions: { mode: ThemeMode; label: string }[] = [
 		{ mode: 'light', label: 'Light' },
@@ -48,9 +49,9 @@
 		{ mode: '3d', label: '3D', title: '3D board with a movable camera; needs a fast device' }
 	];
 
-	function isActive(href: string, pathname: string): boolean {
-		if (href === '/') return pathname === '/';
-		return pathname === href || pathname.startsWith(href + '/');
+	/** Route ids don't include the base path. */
+	function isActive(route: string): boolean {
+		return page.route.id === route;
 	}
 </script>
 
@@ -60,13 +61,13 @@
 
 <div class="app" data-skin={theme.skin.id}>
 	<header class="nav">
-		<a class="brand" href="/">Sorry!</a>
+		<a class="brand" href={resolve('/')}>Sorry!</a>
 		<nav aria-label="Primary">
-			{#each navLinks as link (link.href)}
+			{#each navLinks as link (link.route)}
 				<a
-					href={link.href}
-					class:active={isActive(link.href, page.url.pathname)}
-					aria-current={isActive(link.href, page.url.pathname) ? 'page' : undefined}
+					href={resolve(link.route)}
+					class:active={isActive(link.route)}
+					aria-current={isActive(link.route) ? 'page' : undefined}
 				>
 					{link.label}
 				</a>

@@ -152,6 +152,10 @@ pub struct RoomLobbyState {
     /// `GET /api/replays/{ref}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_replay_ref: Option<String>,
+    /// Seats that can open that replay, when only the accounts that played may.
+    /// Absent when anyone with the ref can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_replay_seats: Option<Vec<usize>>,
     /// How the current/last game reports to accounts: "rated" or "casual".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger: Option<crate::store::LedgerMode>,

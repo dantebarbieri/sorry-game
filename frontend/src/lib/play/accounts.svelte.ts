@@ -1,9 +1,13 @@
 // Optional shared-accounts integration. Everything here is inert unless the
 // server's `/api/meta` advertises `accounts` (i.e. `ACCOUNTS_INTERNAL_URL` is
 // set server-side); without it online play is anonymous exactly as before.
+// Accounts are served at `/accounts` on this page's own origin, so only this
+// site's game server is ever given a token.
 
 import { AccountsClient } from '@danteb/accounts-client';
-import { meta, type AccountsMeta } from './rest-client';
+import { DEFAULT_SERVER_URL, meta, type AccountsMeta } from './rest-client';
+
+const ANSWER_TIMEOUT_MS = 5000;
 
 let client = $state.raw<AccountsClient | null>(null);
 let info = $state.raw<AccountsMeta | null>(null);
@@ -34,25 +38,22 @@ export function configureAccounts(meta: AccountsMeta | undefined | null) {
 		info = null;
 		return;
 	}
-	if (client && info?.public_url === meta.public_url) {
-		info = meta;
-		return;
-	}
-	client?.destroy();
-	try {
-		client = new AccountsClient({ origin: meta.public_url });
-		info = meta;
-		void client.start();
-	} catch (e) {
-		console.warn('[accounts] disabled:', e);
-		client = null;
-		info = null;
-	}
+	info = meta;
+	if (client) return;
+	client = new AccountsClient({ game: 'sorry' });
+	void client.start();
+}
+
+/** Whether `base` is this site's own game server. */
+function isOwnServer(base: string): boolean {
+	return base.trim().replace(/\/+$/, '') === DEFAULT_SERVER_URL;
 }
 
 /** Enable accounts if the game server at `base` advertises them in
- *  `/api/meta`; an unreachable server disables them. */
+ *  `/api/meta`; an unreachable server, or one that isn't this site's,
+ *  disables them. */
 export async function probeAccounts(base: string) {
+	if (!isOwnServer(base)) return configureAccounts(null);
 	try {
 		const advertised = (await meta(base)).accounts;
 		off = !advertised;
@@ -62,17 +63,73 @@ export async function probeAccounts(base: string) {
 	}
 }
 
-/** Game-scoped bearer token when signed in (guest or full), else null.
- *  Never throws: an accounts outage falls back to anonymous play. */
-export async function gameToken(): Promise<string | null> {
+/** Nobody is signed in: accounts answered, and there is no account. Any other
+ *  failure to get a token is an outage. */
+export function isSignedOut(e: unknown): boolean {
+	return (e as { code?: unknown } | null)?.code === 'signed_out';
+}
+
+/** Token for the game server at `base` when signed in (guest or full), else
+ *  null. Never throws: an accounts outage falls back to anonymous play. */
+export async function gameToken(base: string): Promise<string | null> {
 	const c = client;
-	if (!c || !c.getState().account) return null;
+	if (!c || !isOwnServer(base) || !c.getState().account) return null;
 	try {
 		return await c.getToken('game');
 	} catch (e) {
 		console.warn('[accounts] token unavailable:', e);
 		return null;
 	}
+}
+
+/** Token to take a seat at `base` with, or null to take it by name. Throws if
+ *  someone is signed in but can't be confirmed, so they never get an anonymous
+ *  seat by accident. */
+export async function seatToken(base: string): Promise<string | null> {
+	if (!isOwnServer(base)) return null;
+	await accountsAnswered();
+	if (!client?.getState().account) return null;
+	try {
+		return await client.getToken('game');
+	} catch (e) {
+		throw new Error(
+			isSignedOut(e)
+				? "You're signed out. Sign in again, or try once more to play by name."
+				: "Your account couldn't be confirmed. Try again in a moment."
+		);
+	}
+}
+
+/** Token to return to an account's seat with. Rejects when there is none; see
+ *  {@link isSignedOut}. */
+export async function returnToken(base: string): Promise<string> {
+	if (!client) await probeAccounts(base);
+	if (!client || !isOwnServer(base)) throw new Error('Accounts are unavailable');
+	return client.getToken('game');
+}
+
+/** Calls `fn` whenever someone signs in from now on. Returns a cleanup
+ *  function. */
+export function onSignIn(fn: () => void): (() => void) | undefined {
+	const c = client;
+	if (!c) return undefined;
+	let last = c.getState().account?.id;
+	return c.subscribe(() => {
+		const id = c.getState().account?.id;
+		const signedIn = id !== undefined && id !== last;
+		last = id;
+		if (signedIn) fn();
+	});
+}
+
+/** Resolves once accounts knows whether someone is signed in, or after a few
+ *  seconds without an answer. */
+export async function accountsAnswered(): Promise<void> {
+	if (!client) return;
+	await Promise.race([
+		settled(client),
+		new Promise<void>((resolve) => setTimeout(resolve, ANSWER_TIMEOUT_MS))
+	]);
 }
 
 /** The signed-in player's name and game token, for joining without a click.
@@ -85,7 +142,7 @@ export async function signedInPlayer(
 	await Promise.race([probeAccounts(base).then(() => client && settled(client)), deadline]);
 	const account = client?.getState().account;
 	if (!account) return null;
-	return { name: account.name, bearer: await Promise.race([gameToken(), deadline]) };
+	return { name: account.name, bearer: await Promise.race([gameToken(base), deadline]) };
 }
 
 /** Resolves once the client knows whether someone is signed in. */

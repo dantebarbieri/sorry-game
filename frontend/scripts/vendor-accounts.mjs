@@ -7,20 +7,24 @@
 // nothing beyond `pnpm install --frozen-lockfile`.
 //
 // To bump: change REV, run `node scripts/vendor-accounts.mjs` from
-// `frontend/`, then `pnpm install` and commit vendor/ + pnpm-lock.yaml.
+// `frontend/`, then `pnpm install` and `cargo check`, and commit. REV is the
+// only pin to edit: this also writes it to sorry-server/Cargo.toml, and the
+// tarball's name to package.json.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const REPO = 'https://github.com/dantebarbieri/game-accounts';
-export const REV = 'db6072ac750beac9e73cba0be7e43c0a81fa6f69';
+export const REV = 'd97f3ce071161dc62f10f80a50935b3b5b994c54';
 const PACKAGES = ['client'];
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const vendor = join(frontend, 'vendor');
 const shell = process.platform === 'win32';
+const rewrite = (file, pattern, value) =>
+	writeFileSync(file, readFileSync(file, 'utf8').replace(pattern, value));
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: 'inherit', shell });
 
 const work = mkdtempSync(join(tmpdir(), 'game-accounts-'));
@@ -36,6 +40,12 @@ try {
 	for (const pkg of PACKAGES) {
 		run('pnpm', ['pack', '--pack-destination', vendor], join(work, 'packages', pkg));
 	}
+	for (const f of readdirSync(vendor)) {
+		const name = f.replace(/\d.*$/, '');
+		rewrite(join(frontend, 'package.json'), new RegExp(`${name}\\d[^"]*`, 'g'), f);
+	}
+	const cargo = join(frontend, '../sorry-server/Cargo.toml');
+	rewrite(cargo, /(game-accounts", rev = ")[0-9a-f]+/g, `$1${REV}`);
 	console.log(`Vendored ${REPO}@${REV} into ${vendor}:`);
 	for (const f of readdirSync(vendor)) console.log(`  ${f}`);
 } finally {

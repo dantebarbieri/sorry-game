@@ -118,6 +118,9 @@ pub struct Room {
     pub game_strategy_names: Vec<String>,
     /// Ledger key of the most recent finished game, for the replay link.
     pub last_replay_ref: Option<String>,
+    /// Accounts that played that game. If there are any, only they can open
+    /// its replay (see [`crate::history::replay_viewers`]).
+    pub last_replay_viewers: Vec<uuid::Uuid>,
     /// Accounts integration; `None` keeps the anonymous behavior.
     pub accounts: Option<Arc<Accounts>>,
     /// How the current game reports to the accounts ledger.
@@ -193,6 +196,7 @@ impl Room {
             action_log: Vec::new(),
             game_strategy_names: Vec::new(),
             last_replay_ref: None,
+            last_replay_viewers: Vec::new(),
             accounts: None,
             ledger: None,
             started_at: None,
@@ -1210,6 +1214,11 @@ impl Room {
             self.turn_start = None;
             if self.store.is_some() {
                 self.last_replay_ref = self.local_ref.clone();
+                self.last_replay_viewers = self
+                    .players
+                    .iter()
+                    .filter_map(|p| p.account.map(|a| a.id))
+                    .collect();
             }
         }
     }
@@ -1408,9 +1417,25 @@ impl Room {
             turn_timer_secs: self.turn_timer_secs,
             last_winners: self.last_winners.clone(),
             last_replay_ref: self.last_replay_ref.clone(),
+            last_replay_seats: self.last_replay_seats(),
             ledger: self.ledger,
             queue: self.queue.as_ref().map(|q| q.status.label().to_string()),
         }
+    }
+
+    /// Seats now held by someone who can open the last game's replay, or
+    /// `None` when it isn't limited to accounts.
+    fn last_replay_seats(&self) -> Option<Vec<usize>> {
+        let viewers = &self.last_replay_viewers;
+        (!viewers.is_empty()).then(|| {
+            (0..self.players.len())
+                .filter(|&i| {
+                    self.players[i]
+                        .account
+                        .is_some_and(|a| viewers.contains(&a.id))
+                })
+                .collect()
+        })
     }
 
     pub fn broadcast_lobby_state(&self) {

@@ -27,6 +27,7 @@ use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State, WebSocket
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{Json, Response};
 use axum::routing::{get, post};
+use game_accounts::auth::AuthError;
 use serde::Deserialize;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
@@ -89,8 +90,10 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
     app.with_state(state)
 }
 
-/// The signed-in player from `Authorization: Bearer`. Always `None`
-/// without accounts (the header is ignored); 401 for a bad token.
+/// The signed-in player from `Authorization: Bearer`, or `None` for someone
+/// playing by name: only a missing header means that, and anything in it that
+/// isn't a good token is a 401, or a 503 while tokens can't be checked.
+/// Without accounts the header is ignored.
 fn request_player(
     state: &AppState,
     headers: &HeaderMap,
@@ -98,16 +101,20 @@ fn request_player(
     let Some(accounts) = &state.lobby.accounts else {
         return Ok(None);
     };
-    let header = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok());
-    let Some(token) = accounts::bearer(header) else {
+    let Some(header) = headers.get(header::AUTHORIZATION) else {
         return Ok(None);
     };
-    accounts
-        .verify(token)
+    accounts::bearer(header.to_str().ok())
+        .ok_or(AuthError::InvalidToken)
+        .and_then(|token| accounts.verify(token))
         .map(Some)
-        .map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))
+        .map_err(|e| match e {
+            AuthError::NeedsSnapshot => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Accounts is reconnecting. Try again in a moment.".to_string(),
+            ),
+            e => (StatusCode::UNAUTHORIZED, e.to_string()),
+        })
 }
 
 /// 503 while new rooms are refused for a deploy, 400 for everything else.

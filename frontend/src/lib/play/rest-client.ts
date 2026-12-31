@@ -1,3 +1,4 @@
+import { BASE } from '#lib/paths.ts';
 import { parseReplayBundle, type ReplayBundle } from './replay-bundle.ts';
 
 export interface CreateRoomRequest {
@@ -46,8 +47,6 @@ export interface RoomInfoResponse {
 }
 
 export interface AccountsMeta {
-	/** Browser-facing accounts origin (AccountsClient({ origin })). */
-	public_url: string;
 	/** Pool rated games report to, e.g. `sorry:ffa4-playout`. */
 	rated_pool: string;
 	/** Matchmaking pool for unrated games. */
@@ -75,9 +74,9 @@ export interface MyRoom {
 //   1. `VITE_SERVER_URL` (build-time override, baked into the bundle).
 //   2. In Vite dev mode → `http://localhost:8080` so `pnpm dev` pairs with a
 //      locally-running `cargo run` server on the SvelteKit-adjacent port.
-//   3. In a browser → `window.location.origin`, so a production deploy served
-//      at `https://sorry.example.com` talks to its own nginx, which proxies
-//      `/api/*` back to the sorry-server container.
+//   3. In a browser → this game's own address, so a production deploy served
+//      at `https://games.example.com/sorry/` talks to its own nginx, which
+//      proxies `/api/*` back to the sorry-server container.
 //   4. SSR / non-browser fallback → `http://localhost:8080`.
 const viteEnv =
 	typeof import.meta !== 'undefined'
@@ -92,7 +91,7 @@ export const DEFAULT_SERVER_URL =
 		: viteEnv?.DEV
 			? 'http://localhost:8080'
 			: typeof window !== 'undefined'
-				? window.location.origin
+				? `${window.location.origin}${BASE}`
 				: 'http://localhost:8080';
 
 /** The server answered with an error; `body` is its text. */

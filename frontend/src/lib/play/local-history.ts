@@ -105,8 +105,8 @@ export interface QueueDeps {
 	signedIn: () => SignedIn | null;
 	/** Whether accounts are known to be off. */
 	accountsOff: () => boolean;
-	/** Called after `stored` / `duplicate` with the replay path. */
-	onSaved?: (id: string, replayUrl: string) => void;
+	/** Called after `stored` / `duplicate` with the replay's ref. */
+	onSaved?: (id: string, localRef: string) => void;
 }
 
 export function backoffMs(attempts: number): number {
@@ -183,12 +183,14 @@ export class LocalHistoryQueue {
 	/** Follow the accounts client. Each time a full account connects or
 	 *  reconnects, all of its games are sent. */
 	observe({ status, account }: ConnectionState): Promise<void> | null {
-		const connected = status === 'ready' && account ? `${account.kind}:${account.id}` : null;
+		const connected =
+			status !== 'ready' ? null : account ? `${account.kind}:${account.id}` : 'signed out';
 		if (connected === this.#connected) return null;
 		this.#connected = connected;
-		if (!connected || !account) return null;
 		const { storage } = this.#deps;
-		if (account.kind !== 'full') {
+		if (!connected) return null;
+		// Signed out rather than disconnected: the next game could be anyone's.
+		if (account?.kind !== 'full') {
 			storage.removeItem(OWNER_KEY);
 			return null;
 		}
@@ -278,10 +280,10 @@ export class LocalHistoryQueue {
 			if (res!.ok) {
 				const body = (await res!.json().catch(() => null)) as {
 					status?: string;
-					replay_url?: string;
+					local_ref?: string;
 				} | null;
-				if ((body?.status === 'stored' || body?.status === 'duplicate') && body.replay_url) {
-					this.#deps.onSaved?.(q.id, body.replay_url);
+				if ((body?.status === 'stored' || body?.status === 'duplicate') && body.local_ref) {
+					this.#deps.onSaved?.(q.id, body.local_ref);
 				}
 			}
 			return;

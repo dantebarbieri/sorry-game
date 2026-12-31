@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { CameraCommand } from '#lib/board/BoardCanvas.svelte';
 	import type { CameraView } from '#lib/board/renderer.ts';
@@ -10,6 +12,7 @@
 	import type { ActionNeeded, SplitLeg } from '#lib/board/actions.ts';
 	import { LocalController } from '#lib/play/local-controller.svelte.ts';
 	import { localHistory, submitLocalGame } from '#lib/play/local-history.svelte.ts';
+	import { onSignIn } from '#lib/play/accounts.svelte.ts';
 	import { CardPicker } from '#lib/play/card-picker.svelte.ts';
 	import { OnlineController } from '#lib/play/online-controller.svelte.ts';
 	import {
@@ -35,7 +38,8 @@
 	const local = new LocalController(submitLocalGame);
 	const online = new OnlineController();
 
-	// `/rooms/{code}` (a matchmaking link) lands here as `?room=CODE`.
+	// `/rooms/{code}` (an invite, a matchmaking link or a turn alert) lands
+	// here as `?room=CODE`.
 	const linkedRoom = page.url.searchParams.get('room');
 	let mode = $state<'local' | 'online'>(linkedRoom ? 'online' : 'local');
 	let viewer = $state<ViewerSeat>(0);
@@ -57,6 +61,22 @@
 	onDestroy(() => {
 		local.destroy();
 		online.disconnect();
+	});
+
+	// An account's seat waits for its owner to sign in.
+	$effect(() => {
+		if (online.signInNeeded) return onSignIn(() => void online.reconnect());
+	});
+
+	// Show a room's own address while in it: a turn alert looks for a page with
+	// that address, and a refresh or a sign-in comes back to it.
+	let shownRoom: string | null = null;
+	$effect(() => {
+		const code = mode === 'online' ? online.roomCode : null;
+		if (code === shownRoom) return;
+		shownRoom = code;
+		const url = code ? resolve('/rooms/[code]', { code }) : resolve('/play');
+		void goto(url, { shallow: true, replace: true });
 	});
 
 	/** Rotate the camera to the given engine player's board side. */
@@ -222,8 +242,8 @@
 		>
 			Online
 		</button>
-		{#if mode === 'online' && online.gameOver && online.lobby?.last_replay_ref}
-			<OnlineReplayButton replayRef={online.lobby.last_replay_ref} baseUrl={online.baseUrl} />
+		{#if mode === 'online' && online.gameOver && online.replayRef}
+			<OnlineReplayButton replayRef={online.replayRef} baseUrl={online.baseUrl} />
 		{/if}
 		{#if mode === 'local' && local.gameOver && localHistory.saved}
 			<a class="saved-history" href={localHistory.saved.url}>Saved to your history</a>
