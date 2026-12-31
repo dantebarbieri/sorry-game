@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { bubblePosition } from '#lib/play/bubble-position.ts';
+	import { HoverIntent } from '#lib/play/hover-intent.ts';
 	import { loadStrategyInfo, strategyInfo } from '#lib/play/strategy-info.svelte.ts';
 
 	interface Props {
@@ -32,23 +33,29 @@
 	let pill = $state<HTMLElement>();
 	let bubble = $state<HTMLElement>();
 	let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+	const hover = new HoverIntent();
 
 	onMount(() => void loadStrategyInfo());
 
 	function close() {
 		clearTimeout(leaveTimer);
+		hover.closed();
 		open = null;
 	}
 
 	function onClick() {
+		if (open === 'pinned') return close();
 		clearTimeout(leaveTimer);
-		open = open === 'pinned' ? null : 'pinned';
+		open = 'pinned';
 	}
 
 	function onEnter(e: PointerEvent) {
-		if (e.pointerType !== 'mouse') return;
-		clearTimeout(leaveTimer);
-		open ??= 'hover';
+		hover.entered();
+		if (e.pointerType === 'mouse') clearTimeout(leaveTimer);
+	}
+
+	function onMove(e: PointerEvent) {
+		if (hover.opens(e)) open ??= 'hover';
 	}
 
 	function onLeave(e: PointerEvent) {
@@ -130,6 +137,7 @@
 	aria-describedby={isOpen ? id : undefined}
 	onclick={onClick}
 	onpointerenter={onEnter}
+	onpointermove={onMove}
 	onpointerleave={onLeave}
 	onfocusout={onFocusOut}
 >
