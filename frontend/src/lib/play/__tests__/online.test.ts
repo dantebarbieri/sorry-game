@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseReplayBundle, REPLAY_FORMAT } from '../replay-bundle.ts';
+import { parseReplayBundle, REPLAY_FORMAT, seatTakenOver } from '../replay-bundle.ts';
 import {
 	CLOSE_REVOKED,
 	CLOSE_SERVICE_RESTART,
@@ -99,5 +99,17 @@ describe('RoomWsClient accounts', () => {
 		vi.advanceTimersByTime(60_000);
 		expect(onAuthClose).toHaveBeenCalledWith(CLOSE_REVOKED, 'revoked');
 		expect(FakeSocket.instances).toHaveLength(1);
+	});
+});
+describe('seatTakenOver', () => {
+	it('is true only for a bot in a seat a person started in', () => {
+		const b = parseReplayBundle(
+			bundle({ history: { turns: [], strategy_names: ['Human', 'Human', 'Greedy'] } })
+		);
+		const at = (seat: number, bot_strategy?: string) =>
+			seatTakenOver(b, { seat, display_name: 'Dana', symbol: 'Red', bot_strategy });
+		expect(at(0)).toBe(false);
+		expect(at(1, 'Greedy')).toBe(true);
+		expect(at(2, 'Greedy')).toBe(false);
 	});
 });

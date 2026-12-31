@@ -1370,6 +1370,7 @@ impl Room {
                 slot: i,
                 name: p.name.clone(),
                 player_type: p.slot_type.clone(),
+                taken_over: self.forfeits.iter().any(|(seat, _)| *seat == i),
                 connected: p.connected,
                 disconnect_secs: p.disconnected_at.map(|t| t.elapsed().as_secs()),
             })

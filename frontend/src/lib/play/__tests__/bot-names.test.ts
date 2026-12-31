@@ -28,7 +28,7 @@ describe('botAt', () => {
 		const seats = nameBots([{ type: 'Human' }, { type: 'Empty' }, greedy, greedy]);
 		const setup = { rules: 'Standard', seats };
 		expect(botAt(setup, 0)).toBeNull();
-		expect(botAt(setup, 1)).toEqual({ name: 'Mia', strategy: 'Greedy' });
+		expect(botAt(setup, 1)).toEqual({ name: 'Mia', strategy: 'Greedy', takenOver: false });
 		expect(botAt(setup, 2)?.name).toBe('Leo');
 	});
 

@@ -24,6 +24,7 @@
 	import { useTheme } from '#lib/theme-context.svelte.ts';
 	import RulesPicker from './RulesPicker.svelte';
 	import { rulesLabel } from '#lib/play/rules-name.ts';
+	import BotBadge from './BotBadge.svelte';
 	import OnlineReplayButton from './OnlineReplayButton.svelte';
 	import type { AccountState } from '@danteb/accounts-client';
 	import { accounts, gameToken, probeAccounts } from '#lib/play/accounts.svelte.ts';
@@ -521,13 +522,20 @@
 						aria-hidden="true"
 					></span>
 					<span class="seat">{PLAYER_NAMES[player.slot] ?? `P${player.slot}`}</span>
-					<span class="name">{player.name}</span>
+					<span class="name">
+						{player.name}
+						{#if player.player_type.kind === 'Bot'}
+							<BotBadge
+								name={player.name}
+								strategy={player.player_type.strategy}
+								takenOver={player.taken_over}
+							/>
+						{/if}
+					</span>
 					<span class="type">
 						{#if player.player_type.kind === 'Human'}
 							Human{#if !player.connected} · <em>disconnected</em>{/if}
-						{:else if player.player_type.kind === 'Bot'}
-							Bot · {player.player_type.strategy}
-						{:else}
+						{:else if player.player_type.kind === 'Empty'}
 							<em>Empty</em>
 						{/if}
 					</span>
@@ -841,7 +849,7 @@
 			gap: 0.5rem 0.75rem;
 		}
 		.slot .name {
-			flex: 1;
+			flex: 1 1 8rem;
 			min-width: 0;
 			overflow-wrap: anywhere;
 		}

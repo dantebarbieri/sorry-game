@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
 	import BoardView from '#lib/board/BoardView.svelte';
 	import type { BoardGeometry } from '#lib/board/geometry.ts';
@@ -15,10 +15,12 @@
 		history: GameHistory;
 		/** Board color per player, when the game skipped a color. */
 		seatSides?: number[];
+		/** Who played, shown under the title. */
+		players?: Snippet;
 		onClose: () => void;
 	}
 
-	const { history, seatSides, onClose }: Props = $props();
+	const { history, seatSides, players, onClose }: Props = $props();
 
 	const theme = useTheme();
 
@@ -122,6 +124,7 @@
 		</div>
 		<button class="close" onclick={onClose} aria-label="Close replay">✕</button>
 	</header>
+	{@render players?.()}
 
 	<div class="stage">
 		<div class="board-wrap">
