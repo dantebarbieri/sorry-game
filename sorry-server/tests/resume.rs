@@ -102,6 +102,8 @@ async fn game_resumes_after_restart_and_finishes_with_replay() {
         );
         assert!(g.players.iter().all(|p| !p.connected));
         assert_eq!(g.players[0].name, "Alice");
+        assert_eq!(g.players[1].name, "Mia");
+        assert_eq!(g.players[2].name, "Leo");
     }
     assert!(matches!(
         lobby.get_session(&token),
@@ -241,6 +243,13 @@ async fn restored_seat_reconnects_and_shutdown_sends_1012() {
         v["turn_deadline_secs"].as_u64().is_some(),
         "turn timer restarted"
     );
+    // Then who is playing, for a page that was reloaded mid-game.
+    let Some(Ok(Message::Text(text))) = ws.next().await else {
+        panic!("expected a room state")
+    };
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["type"], "RoomState", "got {v}");
+    assert_eq!(v["state"]["players"][1]["name"], "Mia");
 
     state.shutdown.send(true).unwrap();
     let close = loop {
@@ -291,4 +300,30 @@ async fn replay_endpoint_404_while_live_then_200() {
         .action_needed,
         ActionNeeded::GameOver { .. }
     ));
+}
+
+#[tokio::test]
+async fn game_saved_with_strategy_names_gets_friendly_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let code = {
+        let lobby = persistent_lobby(dir.path());
+        let (code, _, _) = lobby.create_room("Mia".into(), 3, None, None).unwrap();
+        let room = lobby.get_room(&code).unwrap();
+        let mut g = room.lock().await;
+        g.configure_slot(1, "Bot:Greedy").unwrap();
+        g.configure_slot(2, "Bot:Greedy").unwrap();
+        // As rooms and matchmaking used to name them.
+        g.players[1].name = "Bot (Greedy)".into();
+        g.players[2].name = "Greedy".into();
+        g.start_game().unwrap();
+        code
+    };
+    for _ in 0..2 {
+        let lobby = persistent_lobby(dir.path());
+        assert_eq!(resume::restore_rooms(&lobby).len(), 1);
+        let room = lobby.get_room(&code).unwrap();
+        let g = room.lock().await;
+        let names: Vec<_> = g.players.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Mia", "Leo", "Zoe"]);
+    }
 }

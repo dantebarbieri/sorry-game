@@ -3,12 +3,14 @@
 	import type { BoardSkin } from '#lib/board/skins.ts';
 	import { isGameOver, type GameStateView } from '#lib/board/state.ts';
 	import type { StepCommand } from '#lib/board/BoardCanvas.svelte';
-	import { PLAYER_NAMES, PLACEMENT_ORDINAL, type ViewerSeat } from '#lib/play/types.ts';
+	import { PLAYER_NAMES, PLACEMENT_ORDINAL, type PlaySetup, type ViewerSeat } from '#lib/play/types.ts';
+	import { botAt } from '#lib/play/bot-names.ts';
 	import type { SplitLeg } from '#lib/board/actions.ts';
 
 	interface Props {
 		skin: BoardSkin;
 		gameState: GameStateView | null;
+		setup: PlaySetup;
 		lastStep: StepCommand | undefined;
 		viewer: ViewerSeat;
 		pendingLeg1: SplitLeg | null;
@@ -18,6 +20,7 @@
 	const {
 		skin,
 		gameState,
+		setup,
 		lastStep,
 		viewer,
 		pendingLeg1,
@@ -30,16 +33,22 @@
 		return gameState?.seat_sides?.[p] ?? p;
 	}
 
+	/** A player's color, and their name if they're a bot. */
+	function labelOf(p: number): string {
+		const side = sideOf(p);
+		const color = PLAYER_NAMES[side] ?? `P${side}`;
+		const bot = botAt(setup, p);
+		return bot ? `${color} (${bot.name})` : color;
+	}
+
 	const turnLabel = $derived.by(() => {
 		const s = gameState;
 		if (!s) return '';
 		if (isGameOver(s) && s.winners.length > 0) {
-			const side = sideOf(s.winners[0]);
-			return `Game over — ${PLAYER_NAMES[side] ?? `P${side}`} wins`;
+			return `Game over — ${labelOf(s.winners[0])} wins`;
 		}
 		if (s.truncated) return 'Game over (truncated)';
-		const side = sideOf(s.current_player);
-		return `Turn ${s.turn_count + 1} · ${PLAYER_NAMES[side] ?? `P${side}`}`;
+		return `Turn ${s.turn_count + 1} · ${labelOf(s.current_player)}`;
 	});
 
 	const lastPlayedLabel = $derived.by(() => {
@@ -100,23 +109,31 @@
 
 	<div class="rhs">
 		{#if gameState && !isGameOver(gameState)}
-			<div class="seat-strip" aria-label="Seats">
+			<ul class="seat-strip" aria-label="Seats">
 				{#each Array(gameState.num_players) as _, p (p)}
-					<span
-						class="seat-dot"
-						class:current={p === gameState.current_player}
-						style:background={skin.palette.players[sideOf(p)]}
-						title="{PLAYER_NAMES[sideOf(p)] ?? `P${sideOf(p)}`}{p === gameState.current_player ? ' (up)' : ''}"
-					></span>
+					{@const bot = botAt(setup, p)}
+					<li>
+						<span
+							class="seat-dot"
+							class:current={p === gameState.current_player}
+							style:background={skin.palette.players[sideOf(p)]}
+							title="{PLAYER_NAMES[sideOf(p)] ?? `P${sideOf(p)}`}{p === gameState.current_player ? ' (up)' : ''}"
+						></span>
+						<span class="visually-hidden">{PLAYER_NAMES[sideOf(p)] ?? `P${sideOf(p)}`}</span>
+						{#if bot}
+							<span class="bot-name">{bot.name}</span>
+							<span class="strategy">· {bot.strategy}</span>
+						{/if}
+					</li>
 				{/each}
-			</div>
+			</ul>
 		{/if}
 		{#if gameState && gameState.winners.length > 0}
 			<div class="placements" role="status">
 				{#each gameState.winners as player, i (player)}
 					<span class="place" style:border-color={skin.palette.players[sideOf(player)]}>
 						{PLACEMENT_ORDINAL[i] ?? `${i + 1}th`}
-						{PLAYER_NAMES[sideOf(player)] ?? `P${sideOf(player)}`}
+						{labelOf(player)}
 					</span>
 				{/each}
 			</div>
@@ -186,10 +203,32 @@
 	}
 	.seat-strip {
 		display: flex;
-		gap: 0.35rem;
+		flex-wrap: wrap;
+		gap: 0.2rem 0.75rem;
 		align-items: center;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		font-size: 0.85rem;
+	}
+	.seat-strip li {
+		position: relative;
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+		min-width: 0;
+	}
+	.bot-name {
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+	.strategy {
+		font-size: 0.75rem;
+		opacity: 0.7;
+		white-space: nowrap;
 	}
 	.seat-dot {
+		flex: 0 0 auto;
 		width: 12px;
 		height: 12px;
 		border-radius: 50%;
@@ -228,6 +267,16 @@
 		padding: 0.15rem 0.4rem;
 		border: 2px solid;
 		border-radius: 5px;
+	}
+	/* The turn card still shows each bot's strategy on small screens. */
+	@media (max-width: 640px) {
+		.strategy {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip: rect(0, 0, 0, 0);
+		}
 	}
 	.visually-hidden {
 		position: absolute;

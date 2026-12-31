@@ -3,6 +3,7 @@
 	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 	import type { PlaySetup, SeatKind, Ruleset } from '#lib/play/types.ts';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
+	import { nameBots } from '#lib/play/bot-names.ts';
 	import RulesPicker from './RulesPicker.svelte';
 	import { parseRules } from '#lib/play/rules-name.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
@@ -16,13 +17,15 @@
 	interface Props {
 		open: boolean;
 		setup: PlaySetup;
+		/** The signed-in player's name, which no bot gets. */
+		playerName?: string;
 		/** When true, closing without applying is disallowed (first-time setup). */
 		required?: boolean;
 		onApply: (setup: PlaySetup) => void;
 		onClose: () => void;
 	}
 
-	const { open, setup, required = false, onApply, onClose }: Props = $props();
+	const { open, setup, playerName = '', required = false, onApply, onClose }: Props = $props();
 
 	const theme = useTheme();
 
@@ -71,13 +74,14 @@
 		if (e.key === 'Escape' && !required) onClose();
 	}
 
+	const namedSeats = $derived(nameBots(seats, playerName));
 	const activeCount = $derived(seats.filter((s) => s.type !== 'Empty').length);
 	const humanCount = $derived(seats.filter((s) => s.type === 'Human').length);
 	const canApply = $derived(activeCount >= 2);
 
 	function apply() {
 		if (!canApply) return;
-		onApply({ rules, seats });
+		onApply({ rules, seats: namedSeats });
 	}
 </script>
 
@@ -121,14 +125,17 @@
 				Pick your favorite color to play as. Minimum 2 players.
 			</p>
 			<div class="seats">
-				{#each seats as seat, i (i)}
+				{#each namedSeats as seat, i (i)}
 					<div class="seat" class:empty={seat.type === 'Empty'}>
 						<span
 							class="badge"
 							style:background={theme.skin.palette.players[i]}
 							aria-hidden="true"
 						></span>
-						<span class="seat-name">{PLAYER_NAMES[i]}</span>
+						<span class="seat-name">
+							{PLAYER_NAMES[i]}
+							{#if seat.type === 'Bot'}<span class="bot-name">{seat.name}</span>{/if}
+						</span>
 						<div class="seat-controls">
 							<select
 								aria-label="{PLAYER_NAMES[i]} seat type"
@@ -281,6 +288,12 @@
 	.seat-name {
 		font-weight: 600;
 		min-width: 3.5rem;
+	}
+	.bot-name {
+		display: block;
+		font-size: 0.85rem;
+		font-weight: 400;
+		opacity: 0.8;
 	}
 	.seat-controls {
 		display: flex;

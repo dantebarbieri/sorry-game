@@ -126,6 +126,11 @@ pub async fn handle_player_ws(
             },
         };
         send_msg(&mut ws_tx, &initial).await;
+        // The game state doesn't say who is playing.
+        if matches!(initial, ServerMessage::GameState { .. }) {
+            let state = room_guard.lobby_state();
+            send_msg(&mut ws_tx, &ServerMessage::RoomState { state }).await;
+        }
 
         for (i, slot) in room_guard.players.iter().enumerate() {
             if i != player_index && slot.connected {
@@ -135,7 +140,9 @@ pub async fn handle_player_ws(
                 ));
             }
         }
-        room_guard.broadcast_party_lobby();
+        if room_guard.phase == RoomPhase::Lobby {
+            room_guard.broadcast_lobby_state();
+        }
 
         (connection, room_guard.broadcast_tx.subscribe())
     };
@@ -360,6 +367,11 @@ pub async fn handle_spectator_ws(
             },
         };
         send_msg(&mut ws_tx, &initial).await;
+        // The game state doesn't say who is playing.
+        if matches!(initial, ServerMessage::GameState { .. }) {
+            let state = room_guard.lobby_state();
+            send_msg(&mut ws_tx, &ServerMessage::RoomState { state }).await;
+        }
 
         // Announce to seated players that the spectator list changed.
         room_guard.broadcast_lobby_state();
@@ -579,6 +591,7 @@ async fn handle_player_message(
             match room_guard.start_game() {
                 Ok(()) => {
                     room_guard.broadcast_game_state();
+                    room_guard.broadcast_lobby_state();
                     if room_guard.is_current_player_bot() {
                         drop(room_guard);
                         let room_clone = room.clone();

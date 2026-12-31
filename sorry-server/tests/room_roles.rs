@@ -102,3 +102,76 @@ async fn swap_via_spectator_flow() {
     assert_eq!(guard.players[3].name, "A");
     assert!(guard.spectators.is_empty());
 }
+
+/// Bots' names by slot; `None` for people and open seats.
+fn bot_names(room: &sorry_server::room::Room) -> Vec<Option<&str>> {
+    room.players
+        .iter()
+        .map(|p| matches!(p.slot_type, PlayerSlotType::Bot { .. }).then_some(p.name.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+async fn bots_with_one_strategy_get_different_names_and_keep_them() {
+    let lobby = Lobby::new(10);
+    let (code, _, _) = lobby.create_room("Alice".into(), 4, None, None).unwrap();
+    let room = lobby.get_room(&code).unwrap();
+    let mut g = room.lock().await;
+    for slot in 1..4 {
+        g.configure_slot(slot, "Bot:Greedy").unwrap();
+    }
+    assert_eq!(bot_names(&g), [None, Some("Mia"), Some("Leo"), Some("Zoe")]);
+
+    g.configure_slot(1, "Empty").unwrap();
+    g.configure_slot(2, "Bot:Random").unwrap();
+    assert_eq!(bot_names(&g), [None, None, Some("Leo"), Some("Zoe")]);
+    g.configure_slot(1, "Bot:Greedy").unwrap();
+
+    g.start_game().unwrap();
+    while g.phase == sorry_server::room::RoomPhase::InGame {
+        if g.is_current_player_bot() {
+            g.apply_bot_action().unwrap();
+        } else {
+            let action = g
+                .game
+                .as_ref()
+                .unwrap()
+                .get_bot_action(&sorry_core::GreedyStrategy)
+                .unwrap();
+            g.apply_human_action(0, action).unwrap();
+        }
+    }
+    g.play_again().unwrap();
+    assert_eq!(bot_names(&g), [None, Some("Mia"), Some("Leo"), Some("Zoe")]);
+}
+
+#[tokio::test]
+async fn bots_never_share_a_persons_name() {
+    let lobby = Lobby::new(10);
+    let (code, _, _) = lobby.create_room("mia".into(), 4, None, None).unwrap();
+    let room = lobby.get_room(&code).unwrap();
+    {
+        let mut g = room.lock().await;
+        for slot in 1..4 {
+            g.configure_slot(slot, "Bot:Greedy").unwrap();
+        }
+        assert_eq!(bot_names(&g), [None, Some("Leo"), Some("Zoe"), Some("Max")]);
+    }
+
+    // Someone called Zoe takes a bot's seat; only the bot Zoe is renamed.
+    lobby.join_room(&code, "ZOE".into(), None).await.unwrap();
+    {
+        let g = room.lock().await;
+        assert_eq!(bot_names(&g), [None, None, Some("Leo"), Some("Max")]);
+    }
+
+    // A spectator called Max sits down.
+    let (token, idx) = lobby
+        .spectate_room(&code, "Max".into(), None)
+        .await
+        .unwrap();
+    let mut g = room.lock().await;
+    assert_eq!(g.find_spectator(token.as_str()), Some(idx));
+    g.spectator_take_slot(idx, 2).unwrap();
+    assert_eq!(bot_names(&g), [None, None, None, Some("Leo")]);
+}

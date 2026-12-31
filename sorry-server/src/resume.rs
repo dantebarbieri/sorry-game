@@ -279,6 +279,7 @@ fn rebuild_room(lobby: &Lobby, rec: &GameRoomRecord) -> Result<Room, String> {
             guest: seat.guest,
         });
     }
+    room.name_bots();
     if cfg.ledger.is_some() && lobby.accounts.is_none() {
         // Without the accounts client the ledger can't be delivered; still
         // resume the game, it will be reported once accounts are back.

@@ -206,6 +206,7 @@ impl Lobby {
             // Matchmaking seats start with a placeholder name.
             if room.queue.is_some() && room.phase == RoomPhase::Lobby {
                 room.players[slot].name = player.name.clone();
+                room.name_bots();
                 room.broadcast_lobby_state();
             }
             return Ok((token, slot));
@@ -230,6 +231,7 @@ impl Lobby {
         room.players[slot].session_token = Some(token.clone());
         room.players[slot].connected = false;
         room.players[slot].disconnected_at = None;
+        room.name_bots();
         room.touch();
 
         self.sessions.insert(
