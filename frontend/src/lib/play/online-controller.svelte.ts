@@ -8,18 +8,23 @@ import { DEFAULT_SETUP } from './types';
 import {
 	CLOSE_REVOKED,
 	RoomWsClient,
+	watchableReplay,
 	type PlayerView,
 	type RoomLobbyState,
 	type ServerMessage
 } from './ws-client';
 import { ApiError, partyInfo, wsUrl } from './rest-client';
-import { gameToken } from './accounts.svelte';
+import { isSignedOut, returnToken } from './accounts.svelte';
 import { PausedResender } from './paused-resender';
 import { PartySeatKeeper } from './party-seat';
 import type { Session } from './session';
 
 /** `Kicked` reason when a seat is released, not taken away by the host. */
 const KICKED_FOR_ABSENCE = 'Disconnected for too long';
+
+const SIGNED_OUT =
+	"You're signed out. Sign in at the top of the page to return to your seat; it's kept for your account.";
+const UNCONFIRMED = "Your account couldn't be confirmed. Your seat is kept for it. Trying again…";
 
 /** The game server is up, so a refused connection means the seat is gone. */
 async function serverAnswers(baseUrl: string, partyId: string): Promise<boolean> {
@@ -73,6 +78,9 @@ export class OnlineController implements PlayController {
 	#setup = $state<PlaySetup>(DEFAULT_SETUP);
 	#baseUrl: string | null = null;
 	#updating = $state(false);
+	#signInNeeded = $state(false);
+	#roomCode = $state<string | null>(null);
+	#seat: { session: Session; party?: PartyOptions } | null = null;
 	/** A card and its move are on their way to the server. */
 	#playingCard = $state(false);
 	/** The move to send once the server has accepted its card. */
@@ -87,6 +95,16 @@ export class OnlineController implements PlayController {
 	 *  resent automatically once it resumes. */
 	get updating() {
 		return this.#updating;
+	}
+
+	/** The seat belongs to an account that isn't signed in here. */
+	get signInNeeded() {
+		return this.#signInNeeded;
+	}
+
+	/** The room this player is in, or is returning to. */
+	get roomCode() {
+		return this.#roomCode;
 	}
 
 	/** HTTP base of the connected server (for REST calls like replays). */
@@ -127,14 +145,28 @@ export class OnlineController implements PlayController {
 	get role() {
 		return this.#role;
 	}
+	/** Ref of the last game's replay, if this player can open it. */
+	get replayRef() {
+		return watchableReplay(this.#lobby, this.#viewer);
+	}
 	get spectators() {
 		return this.#lobby?.spectators ?? [];
 	}
 
-	async connect(baseUrl: string, code: string, token: string, viewer: number, role: OnlineRole = 'player', party?: PartyOptions) {
+	/** Try the same seat again, after signing in. */
+	async reconnect() {
+		if (this.#seat) await this.connect(this.#seat.session, this.#seat.party);
+	}
+
+	async connect(session: Session, party?: PartyOptions) {
+		const { baseUrl, code, token, role } = session;
+		this.#ws?.dispose();
+		this.#seat = { session, party };
+		this.#roomCode = code;
+		this.#signInNeeded = false;
 		this.#role = role;
 		this.#baseUrl = baseUrl;
-		this.#viewer = role === 'spectator' ? null : viewer;
+		this.#viewer = role === 'spectator' ? null : session.index;
 		this.#status = 'connecting';
 		this.#error = null;
 		// Load board geometry once — rules name comes from the server's
@@ -164,16 +196,32 @@ export class OnlineController implements PlayController {
 			url: wsUrl(baseUrl, code, token),
 			onMessage: (msg) => this.#onMessage(msg),
 			onStatusChange: (s) => {
-				if (s === 'open') this.#status = 'connected';
+				if (s === 'open') {
+					this.#status = 'connected';
+					if (this.#error === UNCONFIRMED) this.#error = null;
+				}
 				else if (s === 'closed' || s === 'error') this.#status = 'closed';
 			},
-			helloToken: role === 'player' ? gameToken : undefined,
+			helloToken:
+				role === 'player' && session.account ? () => returnToken(baseUrl) : undefined,
+			onNoToken: (e) => {
+				const signedOut = isSignedOut(e);
+				this.#error = signedOut ? SIGNED_OUT : UNCONFIRMED;
+				if (signedOut) {
+					this.#signInNeeded = true;
+					this.#party?.seatLost();
+				}
+				return !signedOut;
+			},
 			onAuthClose: (closeCode, reason) => {
 				this.#error =
 					closeCode === CLOSE_REVOKED
-						? 'Your accounts session ended. Sign in again, then rejoin.'
-						: `This seat belongs to a different account${reason ? ` (${reason})` : ''}. Sign in with that account to rejoin.`;
+						? 'Your accounts session ended. Sign in again to return to your seat.'
+						: reason.includes('another account')
+							? 'This seat belongs to a different account. Sign in with that account to return to it.'
+							: "Your account couldn't be confirmed. Sign in again to return to your seat.";
 				this.#status = 'closed';
+				this.#signInNeeded = true;
 				this.#party?.seatLost();
 			},
 			onConnectFailed: () => void this.#party?.connectFailed()
@@ -187,6 +235,9 @@ export class OnlineController implements PlayController {
 		this.#resender.dispose();
 		this.#ws?.dispose();
 		this.#ws = null;
+		this.#seat = null;
+		this.#roomCode = null;
+		this.#signInNeeded = false;
 		this.#status = 'closed';
 	}
 

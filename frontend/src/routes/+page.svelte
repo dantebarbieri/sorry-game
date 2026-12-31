@@ -1,19 +1,20 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { PIECE_MODEL_ATTRIBUTION } from '#lib/board/assets.ts';
 
 	const ctas = [
 		{
-			href: '/rules',
+			href: resolve('/rules'),
 			title: 'Learn the rules',
 			body: 'Interactive walkthrough — step through each card and trick with a live board.'
 		},
 		{
-			href: '/play',
+			href: resolve('/play'),
 			title: 'Play',
 			body: 'Local hot-seat, versus bots, or online over your network.'
 		},
 		{
-			href: '/simulate',
+			href: resolve('/simulate'),
 			title: 'Simulate',
 			body: 'Run thousands of games, compare strategies, and replay any match.'
 		}

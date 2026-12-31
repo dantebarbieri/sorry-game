@@ -39,7 +39,7 @@ COPY --from=wasm-build /app/frontend/src/lib/pkg/ ./src/lib/pkg/
 
 # Build-time override: set `VITE_SERVER_URL` here to bake a specific
 # backend origin into the bundle. Leave unset for same-origin deploys
-# (the bundle will use `window.location.origin`, and nginx proxies
+# (the bundle will use the page's origin plus `/sorry`, and nginx proxies
 # `/api/*` to the `backend` service).
 ARG VITE_SERVER_URL=""
 ENV VITE_SERVER_URL=${VITE_SERVER_URL}

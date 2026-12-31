@@ -1,7 +1,7 @@
 # Local / standalone deployment for sorry-game.
 #
 #   docker compose up -d --build
-#   open http://localhost:${SORRY_FRONTEND_PORT:-8080}
+#   open http://localhost:${SORRY_FRONTEND_PORT:-8080}/sorry/
 #
 # Production (homeserver): use `compose.websites.yml` in the HomeServer
 # monorepo instead — that file wires these two services onto the `proxy`
@@ -15,7 +15,7 @@ services:
       context: .
       dockerfile: docker/frontend.Dockerfile
       args:
-        # Leave empty → bundle uses window.location.origin at runtime, and
+        # Leave empty → bundle calls /sorry/api on its own origin, and
         # nginx inside the container proxies /api/* to the backend. Set to
         # a full origin if you want the bundle to hit a different host.
         VITE_SERVER_URL: ${VITE_SERVER_URL:-}

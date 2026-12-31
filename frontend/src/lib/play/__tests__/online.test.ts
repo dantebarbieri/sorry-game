@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isSignedOut } from '../accounts.svelte.ts';
 import { parseReplayBundle, REPLAY_FORMAT, seatTakenOver } from '../replay-bundle.ts';
 import {
 	CLOSE_REVOKED,
 	CLOSE_SERVICE_RESTART,
 	RoomWsClient,
-	reconnectDelayMs
+	reconnectDelayMs,
+	watchableReplay,
+	type RoomLobbyState
 } from '../ws-client.ts';
 
 function bundle(overrides: Record<string, unknown> = {}) {
@@ -85,8 +88,39 @@ describe('RoomWsClient accounts', () => {
 			helloToken: async () => 'tok'
 		});
 		ws.connect();
+		await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
 		await FakeSocket.instances[0].open();
 		expect(FakeSocket.instances[0].sent).toEqual([JSON.stringify({ type: 'Hello', token: 'tok' })]);
+	});
+
+	it('keeps trying through an outage, but stops when signed out', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal('WebSocket', FakeSocket);
+		const signedOut = Object.assign(new Error('Sign in'), { code: 'signed_out' });
+		const helloToken = vi
+			.fn<() => Promise<string>>()
+			.mockRejectedValueOnce(new Error('down'))
+			.mockResolvedValueOnce('tok')
+			.mockRejectedValue(signedOut);
+		const ws = new RoomWsClient({
+			url: 'ws://x',
+			onMessage: () => {},
+			heartbeatMs: 0,
+			helloToken,
+			onNoToken: (e) => !isSignedOut(e)
+		});
+		ws.connect();
+		ws.wake();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(helloToken).toHaveBeenCalledTimes(1);
+		expect(FakeSocket.instances).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(FakeSocket.instances).toHaveLength(1);
+
+		FakeSocket.instances[0].onclose?.({ code: 1006, reason: '' });
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(helloToken).toHaveBeenCalledTimes(3);
+		expect(FakeSocket.instances).toHaveLength(1);
 	});
 
 	it('stops reconnecting on an auth close', async () => {
@@ -101,6 +135,24 @@ describe('RoomWsClient accounts', () => {
 		expect(FakeSocket.instances).toHaveLength(1);
 	});
 });
+
+describe('watchableReplay', () => {
+	const lobby = (last_replay_seats?: number[]) =>
+		({ last_replay_ref: 'ref', last_replay_seats }) as RoomLobbyState;
+
+	it("is not offered to someone the server won't show it to", () => {
+		expect(watchableReplay(lobby([0]), 0)).toBe('ref');
+		expect(watchableReplay(lobby([0]), 1)).toBeNull();
+		expect(watchableReplay(lobby([0]), null)).toBeNull();
+	});
+
+	it('is offered to everyone after a game without accounts', () => {
+		expect(watchableReplay(lobby(), 1)).toBe('ref');
+		expect(watchableReplay(lobby(), null)).toBe('ref');
+		expect(watchableReplay(null, 1)).toBeNull();
+	});
+});
+
 describe('seatTakenOver', () => {
 	it('is true only for a bot in a seat a person started in', () => {
 		const b = parseReplayBundle(

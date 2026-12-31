@@ -1,10 +1,11 @@
+import { asset } from '$app/paths';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export const PIECE_MODEL_ATTRIBUTION =
 	'Game piece model by 3P3D (Thingiverse #84406), CC BY';
 
-export const DEFAULT_PIECE_URL = '/models/Game_Piece_mm.glb';
+export const DEFAULT_PIECE_URL = asset('models/Game_Piece_mm.glb');
 
 const PIECE_TARGET_HEIGHT = 0.13;
 

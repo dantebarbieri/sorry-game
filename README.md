@@ -70,7 +70,9 @@ Prerequisites: [Rust](https://rustup.rs/), [wasm-pack](https://rustwasm.github.i
    pnpm dev
    ```
 
-   Vite starts at [http://localhost:5173](http://localhost:5173). The live renderer probe is at [`/renderer-probe`](http://localhost:5173/renderer-probe). Online replays open at `/replay/<local_ref>`.
+   Vite starts at [http://localhost:5173/sorry/](http://localhost:5173/sorry/). Online replays open at `/sorry/replay/<local_ref>`.
+
+The site lives at `https://games.danteb.com/sorry/`, next to the other games, so its base path is `/sorry` everywhere, including development. The proxy removes `/sorry`, so the server's and nginx's own routes start at `/`. Paths in this README leave it out. In the frontend, build links with `resolve` from `$app/paths`; `src/lib/__tests__/paths.test.ts` fails on a path that starts at the root of the host, and on a storage name without the `sorry:` prefix.
 
 To rebuild WASM after Rust changes, re-run `wasm-pack build` from `sorry-wasm/`.
 
@@ -87,6 +89,10 @@ cd frontend && pnpm check      # svelte-check / TypeScript
 cd frontend && pnpm test       # vitest unit tests for the replay reducer + cursor
 ```
 
+`pnpm check:browser` plays through the production build in a real browser, behind a proxy that removes `/sorry` as the public one does. CI doesn't run it. It needs `pnpm build`, `cargo build -p sorry-server` and, once, `pnpm exec playwright install chromium webkit`. Add `--browser webkit` for WebKit.
+
+`pnpm check:nginx` runs `docker/nginx.conf` in a local nginx (`NGINX_BIN` names the binary, default `nginx`) and checks that no seat token or shared replay link reaches its logs. CI runs it.
+
 ## Shared accounts (optional)
 
 `sorry-server` can integrate with the shared [game-accounts](https://github.com/dantebarbieri/game-accounts) service for sign-in, account-bound seats, game history, and rated games. With `ACCOUNTS_INTERNAL_URL` unset (the default) accounts are fully disabled and online play is anonymous, exactly as before.
@@ -96,20 +102,22 @@ Server environment (read at startup; a partial config is a startup error):
 | Variable | Purpose |
 |---|---|
 | `ACCOUNTS_INTERNAL_URL` | Internal URL of the accounts service. Setting it enables accounts. |
-| `ACCOUNTS_PUBLIC_URL` | Browser-facing accounts origin (HTTPS), advertised in `/api/meta`. |
+| `ACCOUNTS_PUBLIC_URL` | Address shared by accounts and every game, `https://games.danteb.com`, without a path. It's also the token issuer. Advertised in `/api/meta`. |
 | `ACCOUNTS_GAME_ID` | Game id registered with accounts (`sorry`). |
 | `ACCOUNTS_CREDENTIAL_FILE` | Path to the game's service credential (a mounted secret). |
 | `STATE_DIR` | Durable state directory; the accounts outbox shares `STATE_DIR/game.db`. |
 
 Behavior when enabled:
 
-- Signed-in players (guest or full) get seats bound to their account; reconnects send a `Hello` with a fresh game token, and revoked sessions are closed with code 4401.
+- Casual rooms and party links need only a name. A request without an `Authorization` header gets an anonymous seat, which its session token alone can resume; a header that isn't a valid game token is refused with 401, never treated as anonymous (503, or close code 1013, while the server can't reach accounts to check it). Matchmaking, rated games, `/api/me/rooms` and `/api/history/local` need an account.
+- Signed-in players (guest or full) get seats bound to their account, and only that account can return to them; reconnects send a `Hello` with a fresh game token, and revoked sessions are closed with code 4401.
 - A game is reported as **casual** when every seat has an account (bots use bot accounts) and the rules are Play Out with 4 seats.
 - **Rated** games (pool `sorry:ffa4-playout`) come only from matchmaking: Play Out, 4 seats, a turn timer, and four full (non-guest) human accounts. Humans vs bots never counts for rating: any game with a bot seat is casual, and accounts refuses rated matches with bots (`bot_present`). Bots keep their calibrated ratings, shown on bot profiles and seat badges, as a reference to compare against. A rated player disconnected on their turn gets a 2-minute reconnect grace (instead of the turn-timer autoplay); after it they forfeit (a `disconnect` outcome, ranked last) and a bot finishes their seat, while they stay the rated participant. Forfeits are recorded only while accounts is healthy (`penalties_allowed()`): during an outage the turn timer autoplays their turns without penalty, and the grace restarts in full when health returns. Reaping a rated room where everyone left is gated the same way.
+- The replay of a game with any account in it opens only for those accounts. `last_replay_seats` in the room state lists the seats that can open it, so it isn't offered to anyone else.
 - Bot accounts come from [`bots.json`](bots.json): register them with `accounts-admin bots sync --manifest bots.json`. Their fixed ratings in the rated pool come from [`calibration.json`](calibration.json) (`accounts-admin calibration import calibration.json`); see [docs/calibration.md](docs/calibration.md) for the method, results and how to rerun `sorry-calibrate`.
-- **Matchmaking** (design §10.2): signed-in players can queue for a rated (`sorry:ffa4-playout`, full accounts only) or casual (`sorry:casual-playout`) match from the online landing page. Accounts sends the server a `create_room` request; the server opens a Play Out room with the matched seats reserved (casual matches may fill the rest with bots; a rated request with a bot seat is refused with `bot_present`), and starts it (reporting `open_match` with the request id) once every matched player has joined. Rooms nobody fills by `join_deadline`, or that accounts cancels, are closed. Match links (`/rooms/{code}`) redirect to `/play?room={code}` and join automatically.
+- **Matchmaking** (design §10.2): signed-in players can queue for a rated (`sorry:ffa4-playout`, full accounts only) or casual (`sorry:casual-playout`) match from the online landing page. Accounts sends the server a `create_room` request; the server opens a Play Out room with the matched seats reserved (casual matches may fill the rest with bots; a rated request with a bot seat is refused with `bot_present`), and starts it (reporting `open_match` with the request id) once every matched player has joined. Rooms nobody fills by `join_deadline`, or that accounts cancels, are closed. Match links and turn alerts (`/rooms/{code}`) open the room through `/play?room={code}` and return the signed-in player to their seat, on any device. Signed out, the page offers **Sign in** and comes back. A seat taken by name in another room is only given up if the player says so. While in a room, the page's address is `/rooms/{code}`.
 - Each turn change posts a turn snapshot, and connected players report presence every 20 s. Realtime turn timers restart in full after a server restart, and quiesce pauses are credited back.
-- **Local games vs the computer** (`/play` Local mode, one human seat) are saved to the signed-in full account's history: the browser queues the finished game in `localStorage` and posts it to `POST /api/history/local`, which replays it with the server engine, stores it with its replay and reports it (casual, unrated, facet `mode: local`). If no account is connected when the game ends (Safari can lose the connection), the game waits in the browser for the full account last connected there and is sent as soon as that account connects. If there is none, the next full account to connect is asked whether to add it. Guests, pass-and-play and unfinished games aren't recorded. See "Browser-played games" in game-accounts `docs/history.md`.
+- **Local games vs the computer** (`/play` Local mode, one human seat) are saved to the signed-in full account's history: the browser queues the finished game in `localStorage` and posts it to `POST /api/history/local`, which replays it with the server engine, stores it with its replay and reports it (casual, unrated, facet `mode: local`). If nobody is signed in when the game ends, or accounts can't be reached, the game waits in the browser for the full account last connected there and is sent as soon as that account connects. If there is none, or the last one signed out, the next full account to connect is asked whether to add it. Guests, pass-and-play and unfinished games aren't recorded. See "Browser-played games" in game-accounts `docs/history.md`.
 
 ### Deploy admin commands
 
@@ -126,15 +134,16 @@ The image ships `game-admin`, run as `docker exec <svc> game-admin …` (design 
 
 ### Vendored accounts packages
 
-The browser package `@danteb/accounts-client` isn't published to npm. It's built from a pinned game-accounts commit and committed as a tarball in `frontend/vendor/`, referenced from `package.json` via `file:`. The site header uses its framework-neutral `<accounts-header>` widget (`@danteb/accounts-client/header`, wrapped by `src/lib/components/AccountHeader.svelte`) bound to the app's single shared `AccountsClient`; it appears on every page once `/api/meta` advertises accounts and is absent otherwise. CI and Docker need nothing beyond `pnpm install --frozen-lockfile`. To bump them, edit `REV` in `frontend/scripts/vendor-accounts.mjs`, then:
+The browser package `@danteb/accounts-client` isn't published to npm. It's built from a pinned game-accounts commit and committed as a tarball in `frontend/vendor/`, referenced from `package.json` via `file:`. The site header uses its framework-neutral `<accounts-header>` widget (`@danteb/accounts-client/header`, wrapped by `src/lib/components/AccountHeader.svelte`) bound to the app's single shared `AccountsClient`; it appears on every page once `/api/meta` advertises accounts and is absent otherwise. The client calls `/accounts/v1` on the page's own address and never uses the address in `/api/meta`, so in development sign-in needs something serving `/accounts` beside the game. Opening a page never creates an account; only **Continue as guest** does. CI and Docker need nothing beyond `pnpm install --frozen-lockfile`. To bump them, edit `REV` in `frontend/scripts/vendor-accounts.mjs`, the only pin to change by hand, then:
 
 ```bash
 cd frontend
 node scripts/vendor-accounts.mjs   # clones, builds, and packs into vendor/
 pnpm install                       # refresh pnpm-lock.yaml integrity
+cargo check --manifest-path ../Cargo.toml   # refresh Cargo.lock
 ```
 
-Bump the Rust `game-accounts` git `rev` in `sorry-server/Cargo.toml` to the same commit.
+The script also sets the Rust `game-accounts` and `game-ratings` `rev` in `sorry-server/Cargo.toml` to the same commit.
 
 ## License
 

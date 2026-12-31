@@ -1,7 +1,8 @@
 <script lang="ts">
 	import ReplayDrawer from '#lib/components/sim/ReplayDrawer.svelte';
 	import type { GameHistory } from '#lib/board/actions.ts';
-	import { fetchReplayBundle } from '#lib/play/rest-client.ts';
+	import { replayPath } from '#lib/links.ts';
+	import { DEFAULT_SERVER_URL, fetchReplayBundle } from '#lib/play/rest-client.ts';
 	import { bundleSeatSides } from '#lib/play/replay-bundle.ts';
 	import { gameToken } from '#lib/play/accounts.svelte.ts';
 
@@ -21,7 +22,8 @@
 		loading = true;
 		error = null;
 		try {
-			const bundle = await fetchReplayBundle(replayRef, baseUrl ?? undefined, await gameToken());
+			const base = baseUrl ?? DEFAULT_SERVER_URL;
+			const bundle = await fetchReplayBundle(replayRef, base, await gameToken(base));
 			seatSides = bundleSeatSides(bundle);
 			history = bundle.history;
 		} catch (e) {
@@ -36,7 +38,7 @@
 	{loading ? 'Loading replay…' : error ? 'Replay unavailable' : 'View replay'}
 </button>
 
-<a href={`/replay/${encodeURIComponent(replayRef)}`}>Replay link</a>
+<a href={replayPath(replayRef)}>Replay link</a>
 
 {#if history}
 	<ReplayDrawer {history} {seatSides} onClose={() => (history = null)} />

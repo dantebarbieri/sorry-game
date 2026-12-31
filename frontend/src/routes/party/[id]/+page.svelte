@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { ALL_GAMES_URL } from '#lib/links.ts';
 	import { signedInPlayer } from '#lib/play/accounts.svelte.ts';
@@ -79,7 +80,8 @@
 				code: res.room_code,
 				token: res.session_token,
 				role: 'player',
-				index: res.player_index
+				index: res.player_index,
+				account: bearer !== null
 			};
 		});
 	}
@@ -114,7 +116,7 @@
 			savePlayerName(playerName);
 			if (left) return;
 			saveSession({ ...session, party: { id: partyId, name: playerName, retried } });
-			await goto(`/play?room=${encodeURIComponent(session.code)}`, { replaceState: true });
+			await goto(resolve(`/play?room=${encodeURIComponent(session.code)}`), { replaceState: true });
 		} catch (e) {
 			problem = partyProblem(e);
 			view = 'problem';

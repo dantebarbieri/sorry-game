@@ -1,11 +1,12 @@
 <script lang="ts">
-	// Replay deep link (`{origin}/replay/{local_ref}`), linked from the
+	// Replay deep link (`/sorry/replay/{local_ref}`), linked from the
 	// accounts history page.
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import BotBadge from '#lib/components/play/BotBadge.svelte';
 	import ReplayDrawer from '#lib/components/sim/ReplayDrawer.svelte';
-	import { accounts, gameToken, probeAccounts } from '#lib/play/accounts.svelte.ts';
+	import { accounts, accountsAnswered, gameToken, probeAccounts } from '#lib/play/accounts.svelte.ts';
 	import { DEFAULT_SERVER_URL } from '#lib/play/rest-client.ts';
 	import { bundleSeatSides, seatTakenOver } from '#lib/play/replay-bundle.ts';
 	import { loadReplay, type ReplayLoad } from '#lib/play/replay-loader.ts';
@@ -17,7 +18,8 @@
 	async function load(id: string) {
 		result = null;
 		if (!accounts.client) await probeAccounts(DEFAULT_SERVER_URL);
-		const token = await gameToken();
+		await accountsAnswered();
+		const token = await gameToken(DEFAULT_SERVER_URL);
 		result = await loadReplay(id, { token, accountsEnabled: accounts.client !== null });
 	}
 
@@ -58,7 +60,7 @@
 		<ReplayDrawer
 			history={result.bundle.history}
 			seatSides={bundleSeatSides(result.bundle)}
-			onClose={() => goto('/play')}
+			onClose={() => goto(resolve('/play'))}
 		>
 			{#snippet players()}
 				<ul class="seats">
@@ -78,8 +80,10 @@
 			{/snippet}
 		</ReplayDrawer>
 	{:else if result.kind === 'sign-in'}
-		<p>Sign in to view this replay.</p>
-		<p class="hint">Use the account menu above, then this page reloads the replay.</p>
+		<p>This replay isn't open to everyone.</p>
+		<p class="hint">
+			If you were signed in when you played this game, sign in at the top of the page to watch it.
+		</p>
 	{:else if result.kind === 'unsupported'}
 		{@const raw = result.raw}
 		<p>This replay was recorded by an older version and can't be played here.</p>

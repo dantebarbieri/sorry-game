@@ -43,10 +43,21 @@ export interface RoomLobbyState {
 	last_winners: number[];
 	/** Ledger ref of the last finished game; see `fetchReplayBundle`. */
 	last_replay_ref?: string;
+	/** Seats that can open that replay, when only the accounts that played
+	 *  may. Absent when anyone with the ref can. */
+	last_replay_seats?: number[];
 	/** How the current/last game reports to accounts. */
 	ledger?: 'rated' | 'casual';
 	/** Matchmaking room status; seats are reserved and host controls locked. */
 	queue?: 'waiting' | 'starting' | 'playing';
+}
+
+/** The last game's replay ref, if the player in `seat` can open it. The server
+ *  keeps no other copy to offer them. */
+export function watchableReplay(lobby: RoomLobbyState | null, seat: number | null): string | null {
+	if (!lobby?.last_replay_ref) return null;
+	const seats = lobby.last_replay_seats;
+	return !seats || (seat !== null && seats.includes(seat)) ? lobby.last_replay_ref : null;
 }
 
 /** Server-authoritative per-player view. Shape matches `PlayerView` in
@@ -134,9 +145,12 @@ export interface WsClientOptions {
 	onStatusChange?: (status: WsStatus) => void;
 	/** Ms between `Ping` frames. Set to 0 to disable. */
 	heartbeatMs?: number;
-	/** Accounts game token for account-bound seats, sent as a `Hello`
-	 *  first frame on every (re)connect. Return null to skip. */
-	helloToken?: () => Promise<string | null>;
+	/** Accounts game token for an account's seat, sent as a `Hello` first
+	 *  frame. Fetched before every (re)connect: the server only waits a few
+	 *  seconds for it. */
+	helloToken?: () => Promise<string>;
+	/** There was no token. Return whether to keep trying. */
+	onNoToken?: (error: unknown) => boolean;
 	/** Socket closed for an auth reason ({@link isAuthClose}); no reconnect. */
 	onAuthClose?: (code: number, reason: string) => void;
 	/** A connection attempt closed before it opened: offline, or the server
@@ -158,6 +172,8 @@ export class RoomWsClient {
 	#reconnectAttempt = 0;
 	#disposed = false;
 	#helloToken: WsClientOptions['helloToken'];
+	#onNoToken: WsClientOptions['onNoToken'];
+	#fetchingToken = false;
 	#onAuthClose: WsClientOptions['onAuthClose'];
 	#onConnectFailed: WsClientOptions['onConnectFailed'];
 	#retry: ReturnType<typeof setTimeout> | null = null;
@@ -169,24 +185,47 @@ export class RoomWsClient {
 		this.#onStatus = opts.onStatusChange;
 		this.#heartbeatMs = opts.heartbeatMs ?? 15_000;
 		this.#helloToken = opts.helloToken;
+		this.#onNoToken = opts.onNoToken;
 		this.#onAuthClose = opts.onAuthClose;
 		this.#onConnectFailed = opts.onConnectFailed;
 	}
 
 	connect() {
-		if (this.#disposed) return;
+		if (this.#disposed || this.#fetchingToken) return;
 		this.#retry = null;
 		this.#onStatus?.('connecting');
+		if (this.#helloToken) void this.#openWithToken(this.#helloToken);
+		else this.#open();
+	}
+
+	async #openWithToken(helloToken: () => Promise<string>) {
+		this.#fetchingToken = true;
+		let token: string;
+		try {
+			token = await helloToken();
+		} catch (e) {
+			if (this.#disposed) return;
+			this.#onStatus?.('closed');
+			if (this.#onNoToken?.(e) ?? true) {
+				const delay = reconnectDelayMs(0, this.#reconnectAttempt++);
+				this.#retry = setTimeout(() => this.connect(), delay);
+			} else {
+				this.#disposed = true;
+			}
+			return;
+		} finally {
+			this.#fetchingToken = false;
+		}
+		if (!this.#disposed) this.#open(token);
+	}
+
+	#open(token?: string) {
 		const sock = new WebSocket(this.#url);
 		this.#sock = sock;
 		let opened = false;
-		sock.onopen = async () => {
+		sock.onopen = () => {
 			opened = true;
-			if (this.#helloToken) {
-				const token = await this.#helloToken().catch(() => null);
-				if (sock.readyState !== WebSocket.OPEN) return;
-				if (token) sock.send(JSON.stringify({ type: 'Hello', token } satisfies ClientMessage));
-			}
+			if (token) sock.send(JSON.stringify({ type: 'Hello', token } satisfies ClientMessage));
 			this.#reconnectAttempt = 0;
 			this.#onStatus?.('open');
 			this.#startHeartbeat();

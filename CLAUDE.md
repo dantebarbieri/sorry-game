@@ -63,6 +63,7 @@ Strategy and rule names are mapped to concrete types via match statements in `so
 - **Async simulation via Web Worker** — simulations run in a dedicated worker (`src/lib/worker.ts`) that loads WASM independently, runs games one at a time, accumulates stats incrementally, and posts progress updates every ~50ms.
 - **Replay** — step through `GameHistory` turn-by-turn. Board state is reconstructed in TypeScript from the history; the frontend never invents state.
 - **Networked play** — talks to `sorry-server` over WebSocket. Authoritative game state lives on the server (which also runs `sorry-core`); clients send actions and receive state patches.
+- **Base path** — the site is served at `/sorry/` on a host shared with other games. Build links with `resolve` from `$app/paths`, compare `page.route.id` rather than pathnames, and prefix storage names with `sorry:`. The server's routes don't include `/sorry`; the proxy removes it.
 - **Component layout** — Svelte components in `src/lib/components/`, stores in `src/lib/stores/`, pure TS helpers in `src/lib/`. Routes are file-based under `src/routes/`.
 
 ### Server (`sorry-server`)

@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import {
+		ApiError,
 		createRoom,
 		joinRoom,
 		spectateRoom,
@@ -27,11 +29,12 @@
 	import BotBadge from './BotBadge.svelte';
 	import OnlineReplayButton from './OnlineReplayButton.svelte';
 	import type { AccountState } from '@danteb/accounts-client';
-	import { accounts, gameToken, probeAccounts } from '#lib/play/accounts.svelte.ts';
+	import { accounts, gameToken, probeAccounts, seatToken } from '#lib/play/accounts.svelte.ts';
 
 	interface Props {
 		controller: OnlineController;
-		/** Room from a `/rooms/{code}` link; joined once signed in. */
+		/** Room from a `/rooms/{code}` link; joined at once when signed in,
+		 *  otherwise when the player enters a name. */
 		initialRoom?: string | null;
 		/** Whether the player is looking at the online game. */
 		active?: () => boolean;
@@ -52,6 +55,9 @@
 	let error = $state<string | null>(null);
 	let account = $state<AccountState | null>(null);
 	let resumable = $state<MyRoom[]>([]);
+	/** A seat taken by name in another room than the link's. Only this tab can
+	 *  return to it, so the player decides whether to give it up. */
+	let otherSeat = $state<Session | null>(null);
 
 	// Accounts are enabled only when the server advertises them in /api/meta;
 	// the site header (AccountHeader) shows sign-in state and actions.
@@ -66,6 +72,8 @@
 	});
 
 	const signedIn = $derived(account?.account ?? null);
+	/** Accounts answered, and nobody is signed in. */
+	const signedOut = $derived(account?.status === 'ready' && !signedIn);
 
 	// Matchmaking (design §10.2): queue with accounts, accept the proposal,
 	// then join the room the game server reserved for us.
@@ -153,7 +161,7 @@
 			resumable = [];
 			return;
 		}
-		void gameToken().then(async (bearer) => {
+		void gameToken(base).then(async (bearer) => {
 			if (!bearer) return;
 			try {
 				resumable = await myRooms(bearer, base);
@@ -168,22 +176,25 @@
 		const stored = loadSession();
 		if (initialRoom && stored?.code !== initialRoom) {
 			roomCode = initialRoom;
-			pendingRoom = initialRoom;
+			if (stored?.role === 'player' && !stored.account) otherSeat = stored;
+			else pendingRoom = initialRoom;
 			return;
 		}
-		if (stored) {
-			await controller.connect(
-				stored.baseUrl,
-				stored.code,
-				stored.token,
-				stored.index,
-				stored.role,
-				partyOptions(stored)
-			);
-			mode = 'connected';
-			onConnected();
-		}
+		if (stored) await returnTo(stored);
 	});
+
+	async function returnTo(session: Session) {
+		otherSeat = null;
+		await controller.connect(session, partyOptions(session));
+		mode = 'connected';
+		onConnected();
+	}
+
+	function giveUpOtherSeat() {
+		clearSession();
+		otherSeat = null;
+		pendingRoom = initialRoom;
+	}
 
 	function partyOptions({ party, role }: Session): PartyOptions | undefined {
 		if (!party) return undefined;
@@ -200,7 +211,8 @@
 			},
 			onSeatLost: () => {
 				const next = retried ? 'failed' : role === 'spectator' ? 'watch' : 'rejoin';
-				void goto(`/party/${party.id}#name=${encodeURIComponent(party.name)}`, {
+				const link = resolve('/party/[id]', { id: party.id });
+				void goto(`${link}#name=${encodeURIComponent(party.name)}`, {
 					replaceState: true,
 					state: { party: next }
 				});
@@ -216,27 +228,36 @@
 		error = null;
 		mode = 'creating';
 		try {
+			const bearer = await seatToken(baseUrl);
 			const res: CreateRoomResponse = await createRoom(
 				{ player_name: playerName.trim(), num_players: numPlayers, rules: rulesChoice },
 				baseUrl,
-				await gameToken()
+				bearer
 			);
 			const session: Session = {
 				baseUrl,
 				code: res.room_code,
 				token: res.session_token,
 				role: 'player',
-				index: res.player_index
+				index: res.player_index,
+				account: bearer !== null
 			};
 			saveSession(session);
 			savePlayerName(playerName);
-			await controller.connect(baseUrl, res.room_code, res.session_token, res.player_index, 'player');
+			await controller.connect(session);
 			mode = 'connected';
 			onConnected();
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 			mode = 'landing';
 		}
+	}
+
+	function joinProblem(e: unknown): string {
+		if (signedOut && e instanceof ApiError && /reserved|started|full/.test(e.body)) {
+			return `${e.body}. If you have a seat in this room, sign in at the top of the page to return to it.`;
+		}
+		return e instanceof Error ? e.message : String(e);
 	}
 
 	async function doJoin(codeOverride?: string) {
@@ -249,26 +270,29 @@
 		mode = 'joining';
 		try {
 			const code = rawCode.trim().toUpperCase();
+			const bearer = await seatToken(baseUrl);
 			const res: JoinRoomResponse = await joinRoom(
 				code,
 				{ player_name: playerName.trim() },
 				baseUrl,
-				await gameToken()
+				bearer
 			);
 			const session: Session = {
 				baseUrl,
 				code,
 				token: res.session_token,
 				role: 'player',
-				index: res.player_index
+				index: res.player_index,
+				account: bearer !== null
 			};
 			saveSession(session);
 			savePlayerName(playerName);
-			await controller.connect(baseUrl, code, res.session_token, res.player_index, 'player');
+			pendingRoom = null;
+			await controller.connect(session);
 			mode = 'connected';
 			onConnected();
 		} catch (e) {
-			error = e instanceof Error ? e.message : String(e);
+			error = joinProblem(e);
 			mode = 'landing';
 		}
 	}
@@ -286,7 +310,7 @@
 				code,
 				{ player_name: playerName.trim() },
 				baseUrl,
-				await gameToken()
+				await gameToken(baseUrl)
 			);
 			const session: Session = {
 				baseUrl,
@@ -297,7 +321,7 @@
 			};
 			saveSession(session);
 			savePlayerName(playerName);
-			await controller.connect(baseUrl, code, res.session_token, res.spectator_index, 'spectator');
+			await controller.connect(session);
 			mode = 'connected';
 			onConnected();
 		} catch (e) {
@@ -349,13 +373,42 @@
 	const queued = $derived(!!lobby?.queue);
 </script>
 
-{#if mode !== 'connected'}
+{#snippet signInLink()}
+	{#if accounts.client}
+		<a href={accounts.client.loginUrl('login')} data-sveltekit-reload>Sign in</a>
+	{/if}
+{/snippet}
+
+{#if otherSeat}
+	{@const seat = otherSeat}
+	<div class="landing">
+		<h2>You're already in room {seat.code}</h2>
+		<p class="hint">
+			You joined it by name, so only this tab can return to your seat. If you go to room
+			{initialRoom} instead, you give that seat up.
+		</p>
+		<div class="resume-row">
+			<button class="primary" onclick={() => returnTo(seat)}>Return to room {seat.code}</button>
+			<button onclick={giveUpOtherSeat}>Go to room {initialRoom}</button>
+		</div>
+	</div>
+{:else if mode !== 'connected'}
 	<div class="landing">
 		<div class="title-row">
 			<h2>Online play</h2>
 		</div>
-		{#if pendingRoom && accounts.client && !signedIn}
-			<p class="hint">Sign in from the account bar at the top of the page to join room {pendingRoom}.</p>
+		{#if pendingRoom && !signedIn}
+			<p class="hint">
+				Enter your name, then select Join to play in room {pendingRoom}.
+				{#if accounts.client}
+					If you have a seat there, {@render signInLink()} to return to it.
+				{/if}
+			</p>
+		{:else if signedOut}
+			<p class="hint">
+				You don't need an account. Sign in at the top of the page to find matches and keep your
+				games in your history.
+			</p>
 		{/if}
 		<p class="hint">
 			Create or join a room served by a local <code>sorry-server</code> (default:
@@ -496,8 +549,8 @@
 					<button class="primary" onclick={() => controller.newGame()}>Play again</button>
 					<button onclick={() => controller.returnToLobby()}>Back to lobby</button>
 				{/if}
-				{#if lobby.last_replay_ref}
-					<OnlineReplayButton replayRef={lobby.last_replay_ref} baseUrl={controller.baseUrl} />
+				{#if controller.replayRef}
+					<OnlineReplayButton replayRef={controller.replayRef} baseUrl={controller.baseUrl} />
 				{/if}
 				<button onclick={disconnect}>Leave</button>
 			</div>
@@ -588,6 +641,14 @@
 		{#if controller.error}
 			<p class="err">{controller.error}</p>
 		{/if}
+	</div>
+{:else if controller.error}
+	<div class="landing">
+		<p class="err" role="alert">{controller.error}</p>
+		<div class="resume-row">
+			{#if controller.signInNeeded}{@render signInLink()}{/if}
+			<button onclick={disconnect}>Leave</button>
+		</div>
 	</div>
 {:else}
 	<p class="connecting">Connecting…</p>

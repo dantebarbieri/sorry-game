@@ -90,6 +90,10 @@ pub async fn handle_player_ws(
                 send_close(&mut ws_tx, REVOKED_CLOSE_CODE, "session revoked").await;
                 return;
             }
+            Err(AuthError::NeedsSnapshot | AuthError::UnknownKey) => {
+                send_close(&mut ws_tx, CLOSE_TRY_AGAIN, "accounts is reconnecting").await;
+                return;
+            }
             Err(e) => {
                 send_close(&mut ws_tx, CLOSE_POLICY, &e.to_string()).await;
                 return;
@@ -970,6 +974,10 @@ async fn send_close(tx: &mut SplitSink<WebSocket, Message>, code: u16, reason: &
         })))
         .await;
 }
+
+/// Close code 1013 ("try again later"): the sign-in can't be checked while
+/// the connection to accounts is down, which says nothing about the player.
+const CLOSE_TRY_AGAIN: u16 = 1013;
 
 /// Close code 1012 ("service restart"): tells clients to reconnect promptly
 /// — their game will be waiting once the new process has resumed it.

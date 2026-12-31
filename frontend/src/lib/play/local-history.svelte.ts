@@ -1,5 +1,6 @@
 // Browser wiring for the local-game history queue (see `local-history.ts`).
 
+import { replayPath } from '#lib/links.ts';
 import { accounts } from './accounts.svelte.ts';
 import { DEFAULT_SERVER_URL } from './rest-client.ts';
 import {
@@ -11,7 +12,8 @@ import {
 
 let saved = $state.raw<{ id: string; url: string } | null>(null);
 let waiting = $state(false);
-let status = $state<string | null>(null);
+/** An account is connected, or may be about to be. */
+let connecting = $state(false);
 let unclaimed = $state.raw<string[]>([]);
 /** The latest finished local game, if it's one that gets recorded. */
 let latestId: string | null = null;
@@ -25,7 +27,7 @@ export const localHistory = {
 	/** Whether the latest local game is queued for an account that isn't
 	 *  connected. */
 	get waiting() {
-		return waiting && status !== 'ready' && status !== 'connecting';
+		return waiting && !connecting;
 	},
 	/** Unclaimed games to ask the connected full account about. */
 	get unclaimed() {
@@ -56,8 +58,8 @@ function getQueue(): LocalHistoryQueue | null {
 			now: () => Date.now(),
 			signedIn,
 			accountsOff: () => accounts.off,
-			onSaved: (id, url) => {
-				if (id === latestId) saved = { id, url };
+			onSaved: (id, ref) => {
+				if (id === latestId) saved = { id, url: replayPath(ref) };
 			}
 		});
 	} catch {
@@ -121,7 +123,7 @@ export function watchAccount(): () => void {
 	if (!client || !q) return () => {};
 	const check = () => {
 		const state = client.getState();
-		status = state.status;
+		connecting = state.status === 'connecting' || (state.status === 'ready' && !!state.account);
 		void q.observe(state)?.then(refresh);
 		refresh();
 	};
@@ -129,7 +131,7 @@ export function watchAccount(): () => void {
 	const unsubscribe = client.subscribe(check);
 	return () => {
 		unsubscribe();
-		status = null;
+		connecting = false;
 		unclaimed = [];
 		void q.observe({ status: 'idle', account: null });
 	};
