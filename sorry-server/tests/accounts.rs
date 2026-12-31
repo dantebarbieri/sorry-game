@@ -758,7 +758,7 @@ async fn queue_room_opens_with_accounts_once_everyone_joins() {
     let (state, addr) = spawn_state(env.lobby()).await;
     let http = reqwest::Client::new();
     let alice = env.claims("Alice");
-    let bob = env.claims("Bob");
+    let bob = env.claims("Mia");
     let request_id = Uuid::new_v4();
     let bots = [
         env.accounts.bot_account("Greedy").unwrap(),
@@ -799,6 +799,8 @@ async fn queue_room_opens_with_accounts_once_everyone_joins() {
     let lobby_state = wait_for(&mut a, "RoomState").await;
     assert_eq!(lobby_state["state"]["queue"], "waiting");
     assert_eq!(lobby_state["state"]["players"][0]["name"], "Alice");
+    assert_eq!(lobby_state["state"]["players"][2]["name"], "Mia");
+    assert_eq!(lobby_state["state"]["players"][3]["name"], "Leo");
     // Host controls are locked.
     a.send(Message::Text(json!({"type": "StartGame"}).to_string()))
         .await
@@ -820,6 +822,9 @@ async fn queue_room_opens_with_accounts_once_everyone_joins() {
     let room = state.lobby.get_room(&code).unwrap();
     let local_ref: Uuid = {
         let g = room.lock().await;
+        // A matched player called Mia arrived, so that bot was renamed.
+        let names: Vec<_> = g.players.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Alice", "Mia", "Zoe", "Leo"]);
         assert_eq!(g.ledger, Some(LedgerMode::Casual));
         g.local_ref.clone().unwrap().parse().unwrap()
     };
@@ -1552,8 +1557,12 @@ async fn local_game_is_verified_stored_and_reported() {
     assert_eq!(h.seats[0].kind, HistorySeatKind::Full);
     assert_eq!(h.seats[0].account_id, Some(claims.sub));
     assert_eq!(h.seats[0].side.as_deref(), Some("Red"));
-    for (s, strategy, side) in [(1, "Greedy", "Yellow"), (2, "Sidekick", "Green")] {
+    for (s, strategy, side, name) in [
+        (1, "Greedy", "Yellow", "Mia"),
+        (2, "Sidekick", "Green", "Leo"),
+    ] {
         let seat = &h.seats[s];
+        assert_eq!(seat.display_name.as_deref(), Some(name));
         assert_eq!(seat.kind, HistorySeatKind::Bot);
         assert_eq!(seat.bot.as_ref().unwrap().strategy, strategy);
         assert_eq!(

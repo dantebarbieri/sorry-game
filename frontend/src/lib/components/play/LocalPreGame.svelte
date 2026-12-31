@@ -3,6 +3,7 @@
 	import type { LocalController } from '#lib/play/local-controller.svelte.ts';
 	import { DEFAULT_SETUP, activeSeatSides, type PlaySetup, type ViewerSeat } from '#lib/play/types.ts';
 	import { loadSetup, saveSetup } from '#lib/play/session.ts';
+	import { accounts } from '#lib/play/accounts.svelte.ts';
 	import SetupDrawer from '#lib/components/play/SetupDrawer.svelte';
 
 	interface Props {
@@ -18,6 +19,14 @@
 	let setupOpen = $state(true);
 	let initialSetupNeeded = $state(true);
 	let pendingSetup = $state<PlaySetup>(DEFAULT_SETUP);
+
+	let accountName = $state('');
+	$effect(() => {
+		const c = accounts.client;
+		const update = () => (accountName = c?.getState().account?.name ?? '');
+		update();
+		return c?.subscribe(update);
+	});
 
 	onMount(() => {
 		pendingSetup = loadSetup() ?? DEFAULT_SETUP;
@@ -59,6 +68,7 @@
 <SetupDrawer
 	open={setupOpen}
 	setup={initialSetupNeeded ? pendingSetup : controller.setup}
+	playerName={accountName}
 	required={initialSetupNeeded && controller.gameState === null}
 	onApply={handleApplySetup}
 	onClose={() => (setupOpen = false)}

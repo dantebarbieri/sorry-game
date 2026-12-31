@@ -201,7 +201,7 @@ export class OnlineController implements PlayController {
 					seats: msg.state.players.map((p) => {
 						if (p.player_type.kind === 'Human') return { type: 'Human' as const };
 						if (p.player_type.kind === 'Bot')
-							return { type: 'Bot' as const, strategy: p.player_type.strategy };
+							return { type: 'Bot' as const, strategy: p.player_type.strategy, name: p.name };
 						return { type: 'Empty' as const };
 					})
 				};

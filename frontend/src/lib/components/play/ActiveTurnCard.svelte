@@ -2,12 +2,14 @@
 	import { cardLabel } from '#lib/board/cards.ts';
 	import type { BoardSkin } from '#lib/board/skins.ts';
 	import type { GameStateView } from '#lib/board/state.ts';
-	import { PLAYER_NAMES, type ViewerSeat } from '#lib/play/types.ts';
+	import { PLAYER_NAMES, type PlaySetup, type ViewerSeat } from '#lib/play/types.ts';
+	import { botAt } from '#lib/play/bot-names.ts';
 	import type { SplitLeg } from '#lib/board/actions.ts';
 
 	interface Props {
 		skin: BoardSkin;
 		gameState: GameStateView | null;
+		setup: PlaySetup;
 		viewer: ViewerSeat;
 		stepping: boolean;
 		/** The card shown is only picked, so the player can still change it. */
@@ -23,7 +25,7 @@
 		docked?: boolean;
 	}
 
-	const { skin, gameState, viewer, stepping, changeable = false, confirmPlay = false, choosingPawn = false, choosingCard = false, pendingLeg1, docked = false }: Props = $props();
+	const { skin, gameState, setup, viewer, stepping, changeable = false, confirmPlay = false, choosingPawn = false, choosingCard = false, pendingLeg1, docked = false }: Props = $props();
 
 	function sideOf(p: number): number {
 		return gameState?.seat_sides?.[p] ?? p;
@@ -40,6 +42,7 @@
 		const side = sideOf(s.current_player);
 		const playerName = PLAYER_NAMES[side] ?? `P${side}`;
 		const playerColor = skin.palette.players[side] ?? '#888';
+		const bot = botAt(setup, s.current_player);
 		const isYou = viewer !== null && s.current_player === viewer;
 
 		if (an.type === 'ChooseMove') {
@@ -60,6 +63,7 @@
 				face: 'face' as const,
 				label: cardLabel(an.card) ?? an.card,
 				playerName,
+				bot,
 				playerColor,
 				isYou,
 				status
@@ -70,6 +74,7 @@
 				face: 'back' as const,
 				label: null,
 				playerName,
+				bot,
 				playerColor,
 				isYou,
 				status: !isYou
@@ -109,6 +114,9 @@
 				{#if shown.isYou}
 					<strong class="you" style:color={shown.playerColor}>Your turn</strong>
 					<span class="dim">· {shown.playerName}</span>
+				{:else if shown.bot}
+					<strong style:color={shown.playerColor}>{shown.bot.name}</strong>
+					<span class="dim strategy">· {shown.bot.strategy}</span>
 				{:else}
 					<strong style:color={shown.playerColor}>{shown.playerName}</strong>
 				{/if}
@@ -207,6 +215,7 @@
 		font-size: 1rem;
 		font-weight: 700;
 		letter-spacing: 0.01em;
+		overflow-wrap: anywhere;
 	}
 	.you {
 		text-transform: uppercase;
@@ -217,6 +226,9 @@
 		opacity: 0.75;
 		font-weight: 500;
 		margin-left: 0.15rem;
+	}
+	.strategy {
+		font-size: 0.8rem;
 	}
 	.status {
 		font-size: 0.8rem;

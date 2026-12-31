@@ -245,6 +245,7 @@
 		<Hud
 			skin={theme.skin}
 			gameState={activeController.gameState}
+			setup={activeController.setup}
 			lastStep={activeController.lastStep}
 			{viewer}
 			{pendingLeg1}
@@ -296,6 +297,7 @@
 				<ActiveTurnCard
 					skin={theme.skin}
 					gameState={activeController.gameState}
+					setup={activeController.setup}
 					{viewer}
 					stepping={activeController.stepping}
 					changeable={activeController.pickedIndex !== null}

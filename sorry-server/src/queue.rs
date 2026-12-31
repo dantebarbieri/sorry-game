@@ -173,11 +173,8 @@ impl Lobby {
         let mut tokens = Vec::new();
         for (i, (seat, slot_type)) in seats.iter().zip(slots).enumerate() {
             let p = &mut room.players[i];
-            p.name = match &slot_type {
-                PlayerSlotType::Bot { strategy } => strategy.clone(),
-                _ => format!("Player {}", i + 1),
-            };
             if slot_type == PlayerSlotType::Human {
+                p.name = format!("Player {}", i + 1);
                 let token = SessionToken::new();
                 p.session_token = Some(token.clone());
                 p.account = Some(SlotAccount {
@@ -188,6 +185,7 @@ impl Lobby {
             }
             p.slot_type = slot_type;
         }
+        room.name_bots();
         room.creator = tokens.first().map_or(0, |(_, i)| *i);
         room.queue = Some(QueueInfo {
             request_id: req.request_id,

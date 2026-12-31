@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::accounts::Accounts;
 use crate::history::{self, HistoryInput};
+use crate::names::local_bot_names;
 use crate::store::{self, ActionRecord, FinishRecord, GameConfig, GameRoomRecord, SeatRecord};
 use crate::strategies::{make_rules_with_sides, make_strategy};
 
@@ -207,11 +208,11 @@ pub fn verify(
     }
 
     let (started_at, ended_at) = clamp_times(&sub.started_at, &sub.ended_at, received);
+    let mut bot_names = local_bot_names(n - 1, &player.name).into_iter();
     let seats: Vec<SeatRecord> = rec
         .seats
         .iter()
-        .enumerate()
-        .map(|(i, s)| match &s.strategy {
+        .map(|s| match &s.strategy {
             None => SeatRecord {
                 name: player.name.clone(),
                 kind: "Human".to_string(),
@@ -221,13 +222,7 @@ pub fn verify(
                 guest: false,
             },
             Some(strategy) => SeatRecord {
-                name: format!(
-                    "{} ({strategy})",
-                    sorry_core::replay_bundle::SIDE_NAMES
-                        .get(sides[i] as usize)
-                        .copied()
-                        .unwrap_or("Bot")
-                ),
+                name: bot_names.next().unwrap_or("Bot").to_string(),
                 kind: "Bot".to_string(),
                 bot_strategy: Some(strategy.clone()),
                 session_token: None,

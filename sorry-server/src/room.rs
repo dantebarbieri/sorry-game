@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::accounts::{self, Accounts, SeatAccount};
 use crate::messages::{LobbyPlayer, LobbySpectator, PlayerSlotType, RoomLobbyState, ServerMessage};
+use crate::names;
 use crate::queue::QueuedStart;
 use crate::session::SessionToken;
 use crate::store::{
@@ -257,8 +258,10 @@ impl Room {
                         "Use KickPlayer to remove a human before assigning a bot".to_string()
                     );
                 }
+                // Trying another strategy keeps the seat's name.
+                let name = std::mem::take(&mut self.players[slot].name);
                 self.players[slot] = PlayerSlot {
-                    name: format!("Bot ({strategy})"),
+                    name,
                     slot_type: PlayerSlotType::Bot {
                         strategy: strategy.to_string(),
                     },
@@ -268,12 +271,43 @@ impl Room {
                     account: None,
                     connection: 0,
                 };
+                self.name_bots();
             }
             _ => return Err(format!("Unknown player type: {player_type}")),
         }
 
         self.touch();
         Ok(())
+    }
+
+    /// Give each bot a friendly name nobody else at the table has. Bots keep
+    /// the name they have unless a person with the same one sits down. Bots
+    /// named after their strategy are from games saved before friendly names;
+    /// a bot finishing for a person who left keeps that person's name.
+    pub fn name_bots(&mut self) {
+        for i in 0..self.players.len() {
+            let p = &self.players[i];
+            let PlayerSlotType::Bot { strategy } = &p.slot_type else {
+                continue;
+            };
+            if p.account.is_some() {
+                continue;
+            }
+            let others: Vec<&str> = self
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(_, p)| p.name.as_str())
+                .collect();
+            let keep = !p.name.is_empty()
+                && p.name != *strategy
+                && p.name != format!("Bot ({strategy})")
+                && !others.iter().any(|o| names::same_name(o, &p.name));
+            if !keep {
+                self.players[i].name = names::free_name(&others).to_string();
+            }
+        }
     }
 
     pub fn set_rules(&mut self, rules: &str) -> Result<(), String> {
@@ -1622,6 +1656,7 @@ impl Room {
             account: spec.account,
             connection: 0,
         };
+        self.name_bots();
         self.touch();
         Ok(new_slot)
     }

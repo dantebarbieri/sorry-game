@@ -10,6 +10,7 @@ pub mod history;
 pub mod lobby;
 pub mod local_history;
 pub mod messages;
+pub mod names;
 pub mod queue;
 pub mod resume;
 pub mod room;
