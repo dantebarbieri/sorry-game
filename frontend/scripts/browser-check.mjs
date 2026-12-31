@@ -3,10 +3,12 @@
 // storage, to show that this game leaves them alone. Needs `pnpm build`, a server
 // (`cargo build -p sorry-server`) and a browser (`pnpm exec playwright install chromium webkit`).
 //
-//   pnpm check:browser [--browser webkit] [--site http://127.0.0.1:8080]
+//   pnpm check:browser [--browser webkit] [--only shares] [--site http://127.0.0.1:8080]
 //
 // `--site` tests running containers (`docker compose up`) instead of build/ and a local server. It
 // leaves out the account checks, which need a server that trusts the stand-in accounts service.
+// `--only shares` runs the checks of public replay links alone, as CI does, and `--shots <dir>`
+// keeps screenshots of them.
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -23,7 +25,12 @@ const build = join(root, 'frontend/build');
 const serverBinary = join(root, 'target/debug/sorry-server');
 const BASE = '/sorry';
 const { values: options } = parseArgs({
-	options: { browser: { type: 'string', default: 'chromium' }, site: { type: 'string' } }
+	options: {
+		browser: { type: 'string', default: 'chromium' },
+		only: { type: 'string' },
+		shots: { type: 'string' },
+		site: { type: 'string' }
+	}
 });
 
 const TYPES = {
@@ -60,11 +67,17 @@ function standInAccounts() {
 	const jwks = { keys: [{ kty: 'OKP', crv: 'Ed25519', kid: 'check', x: publicKey.export({ format: 'jwk' }).x }] };
 	const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 	const people = new Map();
+	const streams = new Set();
 	const accounts = { down: false, sessions: [], jwks, issuer: 'https://games.danteb.com' };
 	accounts.add = (name, kind) => {
 		const account = { id: randomUUID(), name, kind };
 		people.set(account.id, { account, sid: randomUUID() });
 		return account;
+	};
+	/** Accounts doesn't say whether the account was suspended or deleted. */
+	accounts.remove = ({ id }) => {
+		people.delete(id);
+		for (const stream of streams) stream.write(`data: ${JSON.stringify({ type: 'Suspended', account_id: id })}\n\n`);
 	};
 	accounts.expire = ({ id }) => people.delete(id);
 	/** The same account, in a new session. */
@@ -111,9 +124,13 @@ function standInAccounts() {
 		if (request.url !== '/internal/v1/events') return json(response, {});
 		const snapshot = { type: 'Snapshot', revoked_sids: [], suspended_accounts: [], keys: jwks };
 		events(response, `id: 1\ndata: ${JSON.stringify(snapshot)}\n\n`);
+		streams.add(response);
 		// The server gives up on a stream that is quiet for 45 seconds.
 		const alive = setInterval(() => response.write(': alive\n\n'), 10_000);
-		response.on('close', () => clearInterval(alive));
+		response.on('close', () => {
+			clearInterval(alive);
+			streams.delete(response);
+		});
 	});
 	return accounts;
 }
@@ -236,6 +253,10 @@ function finishGame(site, seats) {
 					return resolve();
 				}
 				if (!need || need.player !== state.viewer) return;
+				if (need.type === 'ChooseCard') {
+					const [hand_index] = need.playable_card_indices.concat(need.legal_card_indices);
+					return socket.send(JSON.stringify({ type: 'Action', action: { type: 'ChooseCard', hand_index } }));
+				}
 				const mv = need.legal_moves[Math.floor(Math.random() * need.legal_moves.length)];
 				socket.send(JSON.stringify({ type: 'Action', action: { type: 'PlayMove', mv } }));
 			};
@@ -321,7 +342,7 @@ async function checkSite(browser, host) {
 	await replay.goto(bo.url());
 	await replay.getByRole('dialog', { name: 'Game replay' }).waitFor();
 	await replay.reload();
-	await button(replay, '→').click();
+	await button(replay, 'Step forward').click();
 	await replay.getByText(/^1 \/ \d+$/).waitFor();
 	check(true, 'replay link in a fresh browser, refreshed');
 	const ref = bo.url().split('/').pop();
@@ -512,6 +533,182 @@ async function checkAccounts(browser, { origin, site }, accounts) {
 	check(accounts.sessions.every(({ game }) => game === 'sorry'), 'accounts is told which game is asking');
 }
 
+/** What is wrong with the page or the open dialog on a small screen. */
+function audit() {
+	const problems = [];
+	const root = document.documentElement;
+	if (root.scrollWidth > root.clientWidth) {
+		const wide = [...document.querySelectorAll('.app *')].filter((node) => node.getBoundingClientRect().right > root.clientWidth);
+		problems.push(`page is ${root.scrollWidth} px wide: ${wide.map((node) => node.className || node.tagName).join()}`);
+	}
+	const host = [...document.body.children].find((each) => each.shadowRoot?.querySelector('dialog[open]'));
+	const dialog = host?.shadowRoot.querySelector('dialog');
+	if (dialog && dialog.scrollWidth > dialog.clientWidth) problems.push(`the dialog is ${dialog.scrollWidth} px wide in ${dialog.clientWidth}`);
+	const scope = dialog ?? document.querySelector('main');
+	for (const node of scope.querySelectorAll('button, a, input')) {
+		const { width, height, left, right } = node.getBoundingClientRect();
+		if (!width) continue;
+		const what = node.getAttribute('aria-label') ?? node.textContent.trim();
+		if (width < 44 || height < 44) problems.push(`${what} is ${width} by ${height}`);
+		if (left < 0 || right > root.clientWidth) problems.push(`${what} is cut off`);
+	}
+	return problems;
+}
+
+/** Public links to finished replays. */
+async function checkShares(browser, { origin, site, requests }, accounts) {
+	const open = async (account, context = {}) => {
+		const page = await (await browser.newContext(context)).newPage();
+		if (account) await page.context().addCookies([{ name: 'acct', value: account.id, url: origin }]);
+		return page;
+	};
+	const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 2 };
+	const shot = (page, name) => options.shots && page.screenshot({ path: join(options.shots, `${name}.png`) });
+	const api = async (path, body, account) => {
+		const headers = { 'content-type': 'application/json' };
+		if (account) headers.authorization = `Bearer ${accounts.token(account, 'sorry')}`;
+		const answer = await fetch(`${site}/api${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+		return answer.json();
+	};
+	// The shared dialog scrolls sideways a little at 320 px with text twice as large.
+	const small = async (page, what, large = '200%') => {
+		const before = page.viewportSize();
+		await page.setViewportSize({ width: 320, height: 568 });
+		for (const size of ['', large]) {
+			await page.evaluate((fontSize) => (document.documentElement.style.fontSize = fontSize), size);
+			for (const colorScheme of ['light', 'dark']) {
+				await page.emulateMedia({ colorScheme });
+				const problems = await page.evaluate(audit);
+				check(problems.length === 0, `${what}: fits 320 px, ${colorScheme}${size && ', large text'}`, problems.join('; '));
+			}
+		}
+		await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+		await page.emulateMedia({ colorScheme: null });
+		await page.setViewportSize(before);
+	};
+
+	const robin = accounts.add('Robin', 'full');
+	const page = await open(robin, phone);
+	const rules = 'Standard+Grudges3';
+	const { room_code: code, session_token: token } = await api('/rooms', { player_name: 'x', num_players: 2, rules }, robin);
+	const other = await api(`/rooms/${code}/join`, { player_name: 'Benedict' });
+	await page.goto(`${site}/rooms/${code}`);
+	await button(page, 'Start game').click();
+	await page.locator('.hud .turn').waitFor();
+	await finishGame(site, [
+		{ code, token, hello: accounts.token(robin, 'sorry') },
+		{ code, token: other.session_token }
+	]);
+
+	const share = button(page, 'Share replay');
+	const link = page.getByRole('textbox', { name: 'Link to this game' });
+	const status = (text) => page.getByRole('status').filter({ hasText: text }).waitFor();
+	await share.click();
+	const about = await page.getByRole('dialog', { name: 'Share replay' }).innerText();
+	check(about.includes('see every card') && (await link.count()) === 0, 'finished game: the dialog says what is revealed before it makes a link');
+	await button(page, 'Make a link').click();
+	await status('The link is ready.');
+	const url = await link.inputValue();
+	check(new RegExp(`^${site}/shared/[0-9a-f]{40}$`).test(url), 'finished game: a link is made', url);
+	await page.keyboard.press('Escape');
+	const focused = await share.evaluate((node) => node === document.activeElement);
+	check(focused, 'the keyboard closes the dialog and goes back to the button');
+
+	await page.getByRole('link', { name: 'Replay link' }).click();
+	await page.getByRole('dialog', { name: 'Game replay' }).waitFor();
+	const ref = page.url().split('/').pop();
+	await page.evaluate(() => {
+		navigator.share = async (data) => {
+			window.shared = { ...data, active: navigator.userActivation?.isActive ?? true };
+		};
+		navigator.clipboard.writeText = async (text) => {
+			window.copied = { text, active: navigator.userActivation?.isActive ?? true };
+		};
+	});
+	await share.click();
+	await link.waitFor();
+	check((await link.inputValue()) === url && !url.includes(ref), 'replay page: the same link, without the replay\'s own address');
+	await button(page, 'Copy link').click();
+	await status('Link copied.');
+	const copied = await page.evaluate(() => window.copied);
+	check(copied.text === url && copied.active, 'the link is copied straight from the tap', JSON.stringify(copied));
+	const sheet = button(page, 'Send link');
+	if (await sheet.isVisible()) {
+		await sheet.click();
+		const sent = await page.evaluate(() => window.shared);
+		check(sent.url === url && sent.title === 'Sorry! replay' && sent.active, 'the share sheet opens straight from the tap', JSON.stringify(sent));
+	} else check(options.browser !== 'webkit' && !phone.isMobile, 'no share sheet without a touch screen');
+	await shot(page, 'dialog');
+	await small(page, 'dialog with a link', '150%');
+
+	const visitor = await open(null, phone);
+	const errors = [];
+	visitor.on('pageerror', (error) => errors.push(String(error)));
+	const before = requests.length;
+	await visitor.goto(url);
+	await visitor.getByRole('heading', { level: 1, name: 'A game shared by Robin' }).waitFor();
+	await button(visitor, 'Step forward').click();
+	await visitor.getByText(/^1 \/ \d+$/).waitFor();
+	check((await visitor.title()) === 'Shared replay · Sorry!', 'shared page: opens signed out, and plays');
+	const text = await visitor.locator('body').innerText();
+	check(text.includes('Player 2') && !text.includes('Benedict'), 'shared page: other people have no names');
+	check((await visitor.getByRole('region', { name: 'Hands' }).locator('ul').count()) === 2, 'shared page: every hand is open');
+	const asked = requests.slice(before).filter((path) => /\/accounts\/|\/api\//.test(path));
+	check(asked.every((path) => path.startsWith(`${BASE}/api/shared/`)), 'shared page: asks for no account', asked.join());
+	check((await visitor.locator('accounts-header').count()) === 0 && (await button(visitor, 'Share replay').count()) === 0, 'shared page: offers no account and no sharing');
+	const tags = await visitor.$$eval('meta[name=robots], meta[name=referrer]', (all) => all.map((tag) => tag.content));
+	check(tags.join('|') === 'noindex, nofollow, noarchive|no-referrer', 'shared page: stays out of search engines', tags.join('|'));
+	await shot(visitor, 'shared');
+	await visitor.emulateMedia({ colorScheme: 'dark' });
+	await shot(visitor, 'shared-dark');
+	await small(visitor, 'shared page');
+	check(errors.length === 0, 'shared page: no errors', errors.join(' | '));
+
+	const stranger = await open(accounts.add('Sam', 'full'));
+	const refused = stranger.waitForResponse(/\/replays\/[^/]+$/);
+	await stranger.goto(page.url());
+	check((await refused).status() === 404, 'someone else still can\'t open the private replay');
+	await stranger.getByText('Replay unavailable.').waitFor();
+	check((await button(stranger, 'Share replay').count()) === 0, 'someone else is offered no sharing');
+
+	await button(page, 'Stop sharing').click();
+	await status('The old link no longer works.');
+	await shot(page, 'dialog-stopped');
+	await small(page, 'dialog without a link', '150%');
+	const stopped = visitor.getByRole('heading', { name: 'This link does not work any more' });
+	await visitor.reload();
+	await stopped.waitFor();
+	await small(visitor, 'stopped link');
+	check((await fetch(url.replace('/shared/', '/api/shared/'))).status === 404, 'stopped: the page and the data are gone');
+	await button(page, 'Make a link').click();
+	await status('The link is ready.');
+	const next = await link.inputValue();
+	await visitor.reload();
+	await stopped.waitFor();
+	await visitor.goto(next);
+	await visitor.getByRole('heading', { name: 'A game shared by Robin' }).waitFor();
+	check(next !== url, 'shared again: a new link, and the old one stays dead');
+
+	await visitor.route('**/api/shared/*', (route) => route.fulfill({ status: 422, body: '' }));
+	await visitor.reload();
+	await visitor.getByRole('heading', { name: 'This replay cannot be played here' }).waitFor();
+	check(true, 'a replay from another version is explained');
+	await visitor.unroute('**/api/shared/*');
+
+	accounts.remove(robin);
+	for (let i = 0; i < 50 && (await fetch(next.replace('/shared/', '/api/shared/'))).status !== 404; i++) {
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+	await visitor.reload();
+	await stopped.waitFor();
+	check(true, 'deleted account: its links stop');
+	await button(page, 'Stop sharing').click();
+	await page.getByRole('alert').getByText('You are not signed in anymore.').waitFor();
+	await page.keyboard.press('Escape');
+	await share.waitFor({ state: 'detached' });
+	check(true, 'signed out: the dialog says so, and the button goes away');
+}
+
 const state = mkdtempSync(join(tmpdir(), 'sorry-check-'));
 let api = options.site;
 let game;
@@ -553,8 +750,11 @@ try {
 	browser = await playwright[options.browser].launch();
 	const host = await startHost(api, accounts);
 	hosts.push(host);
-	await checkSite(browser, host);
-	if (accounts) await checkAccounts(browser, host, accounts);
+	if (options.only !== 'shares') {
+		await checkSite(browser, host);
+		if (accounts) await checkAccounts(browser, host, accounts);
+	}
+	if (accounts) await checkShares(browser, host, accounts);
 } catch (error) {
 	check(false, 'the check ran to the end', error.stack);
 	for (const page of browser?.contexts().flatMap((context) => context.pages()) ?? []) {

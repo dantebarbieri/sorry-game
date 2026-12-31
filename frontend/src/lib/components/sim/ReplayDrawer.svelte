@@ -17,7 +17,8 @@
 		seatSides?: number[];
 		/** Who played, shown under the title. */
 		players?: Snippet;
-		onClose: () => void;
+		/** Closes the drawer. Without it, the replay is part of the page. */
+		onClose?: () => void;
 	}
 
 	const { history, seatSides, players, onClose }: Props = $props();
@@ -115,14 +116,23 @@
 	});
 </script>
 
-<div class="scrim" role="presentation" onclick={onClose} onkeydown={(e) => e.key === 'Escape' && onClose()}></div>
-<div class="drawer" role="dialog" aria-modal="true" aria-label="Game replay">
+{#if onClose}
+	<div class="scrim" role="presentation" onclick={onClose} onkeydown={(e) => e.key === 'Escape' && onClose()}></div>
+{/if}
+<div
+	class={onClose ? 'drawer' : 'drawer inline'}
+	role={onClose ? 'dialog' : 'region'}
+	aria-modal={onClose ? 'true' : undefined}
+	aria-label="Game replay"
+>
 	<header>
 		<div>
 			<h2>Replay</h2>
 			<p class="meta">Seed {history.seed} · {winnerLabel}</p>
 		</div>
-		<button class="close" onclick={onClose} aria-label="Close replay">✕</button>
+		{#if onClose}
+			<button class="close" onclick={onClose} aria-label="Close replay">✕</button>
+		{/if}
 	</header>
 	{@render players?.()}
 
@@ -149,13 +159,18 @@
 	</div>
 
 	<div class="controls">
-		<button onclick={reset} disabled={!cursor || cursor.isAtStart || animating}>⏮</button>
-		<button onclick={stepBack} disabled={!cursor || cursor.isAtStart || animating}>←</button>
-		<button onclick={toggleAutoplay} class:active={autoPlay} disabled={!cursor || cursor.isAtEnd}>
+		<button onclick={reset} aria-label="Back to the start" disabled={!cursor || cursor.isAtStart || animating}>⏮</button>
+		<button onclick={stepBack} aria-label="Step back" disabled={!cursor || cursor.isAtStart || animating}>←</button>
+		<button
+			onclick={toggleAutoplay}
+			aria-label={autoPlay ? 'Pause' : 'Play'}
+			class:active={autoPlay}
+			disabled={!cursor || cursor.isAtEnd}
+		>
 			{autoPlay ? '⏸' : '▶'}
 		</button>
-		<button onclick={stepForward} disabled={!cursor || cursor.isAtEnd || animating}>→</button>
-		<button onclick={toEnd} disabled={!cursor || cursor.isAtEnd}>⏭</button>
+		<button onclick={stepForward} aria-label="Step forward" disabled={!cursor || cursor.isAtEnd || animating}>→</button>
+		<button onclick={toEnd} aria-label="Skip to the end" disabled={!cursor || cursor.isAtEnd}>⏭</button>
 		<input
 			type="range"
 			min="0"
@@ -213,6 +228,7 @@
 		margin: 0.15rem 0 0;
 		font-size: 0.8rem;
 		opacity: 0.65;
+		overflow-wrap: anywhere;
 	}
 	.close {
 		background: transparent;
@@ -220,6 +236,8 @@
 		color: inherit;
 		font-size: 1.2rem;
 		cursor: pointer;
+		min-width: 44px;
+		min-height: 44px;
 		padding: 0.2rem 0.5rem;
 	}
 	.stage {
@@ -254,6 +272,8 @@
 		background: transparent;
 		color: inherit;
 		border: 1px solid currentColor;
+		min-width: 44px;
+		min-height: 44px;
 		padding: 0.3rem 0.65rem;
 		border-radius: 4px;
 		font: inherit;
@@ -275,6 +295,8 @@
 	.controls input[type='range'] {
 		flex: 1;
 		min-width: 0;
+		min-height: 44px;
+		margin: 0;
 	}
 	.progress {
 		font-family: ui-monospace, monospace;
@@ -326,5 +348,14 @@
 			flex: 0 0 21rem;
 			grid-template-columns: 1fr;
 		}
+	}
+	/* After the sizes above, which are for the drawer. */
+	.drawer.inline {
+		position: static;
+		transform: none;
+		width: auto;
+		max-height: none;
+		overflow: visible;
+		box-shadow: none;
 	}
 </style>

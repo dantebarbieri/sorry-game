@@ -44,7 +44,7 @@ pub struct HistoryInput<'a> {
 
 /// Whether seat `i` belongs to a human (including a forfeited human whose
 /// seat a bot took over).
-fn is_human(seat: &SeatRecord, config: &GameConfig, i: usize) -> bool {
+pub(crate) fn is_human(seat: &SeatRecord, config: &GameConfig, i: usize) -> bool {
     seat.kind == "Human" || config.forfeits.iter().any(|(s, _)| *s == i)
 }
 

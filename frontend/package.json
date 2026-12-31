@@ -28,13 +28,13 @@
 		"vitest": "^5.1.2"
 	},
 	"dependencies": {
-		"@danteb/accounts-client": "file:vendor/danteb-accounts-client-0.3.1.tgz",
+		"@danteb/accounts-client": "file:vendor/danteb-accounts-client-0.4.0.tgz",
 		"three": "^0.170.0"
 	},
 	"packageManager": "pnpm@9.15.9",
 	"pnpm": {
 		"overrides": {
-			"@danteb/accounts-client": "file:vendor/danteb-accounts-client-0.3.1.tgz"
+			"@danteb/accounts-client": "file:vendor/danteb-accounts-client-0.4.0.tgz"
 		}
 	},
 	"imports": {
