@@ -6,6 +6,7 @@
 	import { PLAYER_NAMES, PLACEMENT_ORDINAL, type PlaySetup, type ViewerSeat } from '#lib/play/types.ts';
 	import { botAt } from '#lib/play/bot-names.ts';
 	import type { SplitLeg } from '#lib/board/actions.ts';
+	import BotBadge from './BotBadge.svelte';
 
 	interface Props {
 		skin: BoardSkin;
@@ -83,6 +84,7 @@
 		!!gameState &&
 			viewer !== null &&
 			gameState.current_player === viewer &&
+			!botAt(setup, viewer) &&
 			!isGameOver(gameState)
 	);
 </script>
@@ -122,7 +124,7 @@
 						<span class="visually-hidden">{PLAYER_NAMES[sideOf(p)] ?? `P${sideOf(p)}`}</span>
 						{#if bot}
 							<span class="bot-name">{bot.name}</span>
-							<span class="strategy">· {bot.strategy}</span>
+							<BotBadge {...bot} />
 						{/if}
 					</li>
 				{/each}
@@ -131,9 +133,11 @@
 		{#if gameState && gameState.winners.length > 0}
 			<div class="placements" role="status">
 				{#each gameState.winners as player, i (player)}
+					{@const bot = botAt(setup, player)}
 					<span class="place" style:border-color={skin.palette.players[sideOf(player)]}>
 						{PLACEMENT_ORDINAL[i] ?? `${i + 1}th`}
 						{labelOf(player)}
+						{#if bot}<BotBadge {...bot} />{/if}
 					</span>
 				{/each}
 			</div>
@@ -222,11 +226,6 @@
 		overflow-wrap: anywhere;
 		min-width: 0;
 	}
-	.strategy {
-		font-size: 0.75rem;
-		opacity: 0.7;
-		white-space: nowrap;
-	}
 	.seat-dot {
 		flex: 0 0 auto;
 		width: 12px;
@@ -267,16 +266,6 @@
 		padding: 0.15rem 0.4rem;
 		border: 2px solid;
 		border-radius: 5px;
-	}
-	/* The turn card still shows each bot's strategy on small screens. */
-	@media (max-width: 640px) {
-		.strategy {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			overflow: hidden;
-			clip: rect(0, 0, 0, 0);
-		}
 	}
 	.visually-hidden {
 		position: absolute;

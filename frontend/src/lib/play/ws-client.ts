@@ -10,6 +10,8 @@ export interface LobbyPlayer {
 	slot: number;
 	name: string;
 	player_type: PlayerSlotType;
+	/** A bot is finishing this game for the person named here, who left. */
+	taken_over?: boolean;
 	connected: boolean;
 	disconnect_secs?: number;
 }

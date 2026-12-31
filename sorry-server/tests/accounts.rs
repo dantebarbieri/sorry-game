@@ -308,6 +308,7 @@ async fn rated_disconnect_forfeits_only_while_penalties_allowed() {
     {
         let mut g = room.lock().await;
         assert_eq!(g.forfeit_if_due(), Ok(None));
+        assert!(g.lobby_state().players.iter().all(|p| !p.taken_over));
         assert!(g.penalties_up_since.is_some());
         assert_eq!(g.forfeit_pending(), Some(0));
     }
@@ -318,6 +319,9 @@ async fn rated_disconnect_forfeits_only_while_penalties_allowed() {
         let mut g = room.lock().await;
         assert_eq!(g.forfeit_if_due(), Ok(Some(0)));
         assert!(g.is_current_player_bot(), "a bot plays out the seat");
+        let seats = g.lobby_state().players;
+        assert!(seats[0].taken_over, "players can tell the bot stands in");
+        assert!(seats[1..].iter().all(|p| !p.taken_over));
         assert!(
             g.players[0].account.is_some(),
             "Alice stays the rated participant"

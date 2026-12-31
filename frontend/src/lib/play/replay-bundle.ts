@@ -49,6 +49,12 @@ export function bundleSeatSides(bundle: ReplayBundle): number[] {
 	});
 }
 
+/** Whether a bot finished for the person in this seat. The history keeps
+ *  who each seat started with. */
+export function seatTakenOver(bundle: ReplayBundle, seat: ReplaySeat): boolean {
+	return !!seat.bot_strategy && bundle.history.strategy_names?.[seat.seat] === 'Human';
+}
+
 /** Validate a decoded bundle. Throws on anything the viewer can't render. */
 export function parseReplayBundle(raw: unknown): ReplayBundle {
 	if (!raw || typeof raw !== 'object') throw new Error('Replay is not an object');

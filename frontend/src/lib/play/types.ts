@@ -8,7 +8,8 @@ export type Ruleset = string;
 
 export type SeatKind =
 	| { type: 'Human' }
-	| { type: 'Bot'; strategy: string; name?: string }
+	/** `takenOver`: the bot is finishing for a person who left, `name`. */
+	| { type: 'Bot'; strategy: string; name?: string; takenOver?: boolean }
 	| { type: 'Empty' };
 
 export interface PlaySetup {

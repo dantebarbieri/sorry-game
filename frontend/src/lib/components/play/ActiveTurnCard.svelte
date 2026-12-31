@@ -5,6 +5,7 @@
 	import { PLAYER_NAMES, type PlaySetup, type ViewerSeat } from '#lib/play/types.ts';
 	import { botAt } from '#lib/play/bot-names.ts';
 	import type { SplitLeg } from '#lib/board/actions.ts';
+	import BotBadge from './BotBadge.svelte';
 
 	interface Props {
 		skin: BoardSkin;
@@ -43,7 +44,7 @@
 		const playerName = PLAYER_NAMES[side] ?? `P${side}`;
 		const playerColor = skin.palette.players[side] ?? '#888';
 		const bot = botAt(setup, s.current_player);
-		const isYou = viewer !== null && s.current_player === viewer;
+		const isYou = viewer !== null && s.current_player === viewer && !bot;
 
 		if (an.type === 'ChooseMove') {
 			const status = choosingPawn
@@ -116,7 +117,9 @@
 					<span class="dim">· {shown.playerName}</span>
 				{:else if shown.bot}
 					<strong style:color={shown.playerColor}>{shown.bot.name}</strong>
-					<span class="dim strategy">· {shown.bot.strategy}</span>
+					{#key gameState?.current_player}
+						<BotBadge {...shown.bot} />
+					{/key}
 				{:else}
 					<strong style:color={shown.playerColor}>{shown.playerName}</strong>
 				{/if}
@@ -226,9 +229,6 @@
 		opacity: 0.75;
 		font-weight: 500;
 		margin-left: 0.15rem;
-	}
-	.strategy {
-		font-size: 0.8rem;
 	}
 	.status {
 		font-size: 0.8rem;

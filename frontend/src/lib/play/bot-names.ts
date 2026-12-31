@@ -19,11 +19,16 @@ export function nameBots(seats: SeatKind[], player = ''): SeatKind[] {
 	return seats.map((s) => (s.type === 'Bot' ? { ...s, name: names[next++] } : s));
 }
 
-/** The name and strategy of a player that is a bot, or null. */
-export function botAt(
-	setup: PlaySetup,
-	player: number
-): { name: string; strategy: string } | null {
+export interface BotPlayer {
+	name: string;
+	strategy: string;
+	/** Finishing for a person who left; `name` is theirs. */
+	takenOver: boolean;
+}
+
+/** The bot playing for `player`, or null. */
+export function botAt(setup: PlaySetup, player: number): BotPlayer | null {
 	const seat = setup.seats[activeSeatSides(setup)[player]];
-	return seat?.type === 'Bot' && seat.name ? { name: seat.name, strategy: seat.strategy } : null;
+	if (seat?.type !== 'Bot' || !seat.name) return null;
+	return { name: seat.name, strategy: seat.strategy, takenOver: seat.takenOver ?? false };
 }

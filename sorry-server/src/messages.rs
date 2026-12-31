@@ -117,6 +117,9 @@ pub struct LobbyPlayer {
     pub slot: usize,
     pub name: String,
     pub player_type: PlayerSlotType,
+    /// A bot is finishing this game for the person named here, who left.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub taken_over: bool,
     pub connected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disconnect_secs: Option<u64>,

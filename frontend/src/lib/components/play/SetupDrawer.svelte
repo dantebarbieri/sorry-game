@@ -4,6 +4,7 @@
 	import type { PlaySetup, SeatKind, Ruleset } from '#lib/play/types.ts';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
 	import { nameBots } from '#lib/play/bot-names.ts';
+	import BotBadge from './BotBadge.svelte';
 	import RulesPicker from './RulesPicker.svelte';
 	import { parseRules } from '#lib/play/rules-name.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
@@ -134,7 +135,12 @@
 						></span>
 						<span class="seat-name">
 							{PLAYER_NAMES[i]}
-							{#if seat.type === 'Bot'}<span class="bot-name">{seat.name}</span>{/if}
+							{#if seat.type === 'Bot' && seat.name}
+								<span class="bot-name">
+									{seat.name}
+									<BotBadge name={seat.name} strategy={seat.strategy} />
+								</span>
+							{/if}
 						</span>
 						<div class="seat-controls">
 							<select
@@ -290,7 +296,9 @@
 		min-width: 3.5rem;
 	}
 	.bot-name {
-		display: block;
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
 		font-size: 0.85rem;
 		font-weight: 400;
 		opacity: 0.8;
@@ -304,6 +312,12 @@
 	}
 	.seat-controls select {
 		flex: 1;
+		min-width: 0;
+	}
+	@media (max-width: 640px) {
+		.seat-controls {
+			min-width: 9rem;
+		}
 	}
 	footer {
 		margin-top: auto;
