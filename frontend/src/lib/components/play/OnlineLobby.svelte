@@ -365,7 +365,8 @@
 	const mySeat = $derived(controller.role === 'player' ? controller.viewer : null);
 	// Matchmaking rooms are server-run: seats are reserved and the game starts itself.
 	const queued = $derived(!!lobby?.queue);
-	const eligible = $derived(lobby?.rules === 'Standard' && lobby.players.length === 2);
+	const eligible = $derived(lobby?.rules === 'Standard');
+	const openSeats = $derived(lobby?.players.filter(p => p.player_type.kind === 'Empty').length ?? 0);
 	const incompatible = $derived(!eligible && lobby?.players.some(p =>
 		p.player_type.kind === 'Bot' && p.player_type.strategy === 'Grandmaster'));
 </script>
@@ -537,8 +538,7 @@
 					<span class="badge-spec" title="You are spectating">Spectating</span>
 				{/if}
 				{#if isHost && !queued && phase === 'lobby'}
-					{#if incompatible}<p role="status">Grandmaster requires two players and Standard rules.</p>{/if}
-					<button class="primary" disabled={incompatible} onclick={() => controller.startGame()}>Start game</button>
+					<button class="primary" disabled={incompatible || openSeats > 0} onclick={() => controller.startGame()}>Start game</button>
 				{/if}
 				{#if !isSpectator && !queued && phase === 'lobby' && mySeat !== null}
 					<button onclick={onBecomeSpectator}>Become spectator</button>
@@ -556,12 +556,26 @@
 
 		{#if isHost && !queued && phase === 'lobby'}
 			<div class="lobby-rules">
+				<label>
+					Players
+					<select value={lobby.players.length} onchange={(e) => controller.setNumPlayers(Number(e.currentTarget.value))}>
+						{#each [2, 3, 4] as count (count)}
+							<option value={count} disabled={lobby.players.slice(count).some(p => p.player_type.kind !== 'Empty')}>{count}</option>
+						{/each}
+					</select>
+				</label>
 				<RulesPicker
 					value={lobby.rules}
 					bases={lobby.available_rules}
 					onChange={(r) => controller.setRules(r)}
 				/>
 			</div>
+			{#if openSeats > 0}
+				<p class="hint">Choose a bot in each Open seat menu or invite friends. For a duel, set Players to 2 with only Red and Blue in use.</p>
+			{/if}
+			{#if !eligible && (incompatible || openSeats > 0)}
+				<p role="status">For Grandmaster, set Rules to Standard and Hand Size to None.</p>
+			{/if}
 		{/if}
 
 		<section class="slots">
@@ -604,7 +618,7 @@
 						>
 							<option value="Empty">Open seat</option>
 							{#each lobby.available_strategies as s (s)}
-								<option value={'Bot:' + s} disabled={s === 'Grandmaster' && !eligible}>Bot · {s}{s === 'Grandmaster' ? ' (2 · Standard)' : ''}</option>
+								<option value={'Bot:' + s} disabled={s === 'Grandmaster' && !eligible}>Bot · {s}{s === 'Grandmaster' && !eligible ? ' (Standard, no hand)' : ''}</option>
 							{/each}
 						</select>
 					{:else if isHost && !queued && phase === 'lobby' && player.slot !== mySeat}

@@ -20,9 +20,9 @@ mod grandmaster;
 pub use grandmaster::GrandmasterStrategy;
 
 pub fn validate_table(name: &str, players: usize, rules: &str) -> crate::Result<()> {
-    if name == "Grandmaster" && (players != 2 || rules != "Standard") {
+    if name == "Grandmaster" && (!(2..=4).contains(&players) || rules != "Standard") {
         return Err(crate::SorryError::InvalidMove(
-            "Grandmaster requires two players and Standard rules".into(),
+            "Grandmaster requires 2–4 players, Standard rules and no hand".into(),
         ));
     }
     Ok(())

@@ -315,6 +315,17 @@ async function checkSite(browser, host) {
 	await nameBox(ann).fill('Ann');
 	await ann.locator('label', { hasText: 'Players' }).locator('select').selectOption('2');
 	await button(ann, 'Create').click();
+	const size = ann.locator('.lobby-rules label', { hasText: 'Players' }).locator('select');
+	await size.selectOption('4');
+	const green = ann.getByLabel('Green seat', { exact: true });
+	await green.selectOption('Bot:Grandmaster');
+	await ann.locator('.slot').filter({ hasText: 'Green' }).getByRole('button', { name: /is a bot|Grandmaster/i }).first().waitFor();
+	check(await size.locator('option[value="2"]').isDisabled(), 'an occupied color cannot be removed');
+	await green.selectOption('Empty');
+	await ann.locator('.slot').filter({ hasText: 'Green' }).getByText('Empty', { exact: true }).waitFor();
+	await size.selectOption('2');
+	await green.waitFor({state:'detached'});
+	check(await button(ann, 'Start game').isDisabled(), 'a duel needs a bot or another player');
 	const code = (await ann.locator('.room-code').innerText()).trim();
 	const bo = await open();
 	await bo.goto(`${site}/rooms/${code.toLowerCase()}`);
