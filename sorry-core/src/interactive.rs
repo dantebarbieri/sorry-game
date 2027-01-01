@@ -165,6 +165,9 @@ impl InteractiveGame {
         seed: u64,
     ) -> Result<Self> {
         let num_players = strategy_names.len();
+        for name in &strategy_names {
+            crate::strategies::validate_table(name, num_players, rules.name())?;
+        }
         if num_players < rules.min_players() {
             return Err(SorryError::NotEnoughPlayers {
                 min: rules.min_players(),
@@ -430,6 +433,11 @@ impl InteractiveGame {
     /// RNG derived from `(seed, action_count, seat)` and the gameplay RNG
     /// is left untouched, so calling this has no side effects.
     pub fn get_bot_action(&self, strategy: &dyn Strategy) -> Result<PlayerAction> {
+        crate::strategies::validate_table(
+            strategy.name(),
+            self.history.num_players,
+            self.rules.name(),
+        )?;
         let needed = self.action_needed.clone();
         match needed {
             ActionNeeded::GameOver { .. } => Err(SorryError::GameAlreadyOver),

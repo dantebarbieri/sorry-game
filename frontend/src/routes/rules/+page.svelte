@@ -185,7 +185,8 @@
 			<h2>Strategies</h2>
 			<p>
 				The simulator page lets you run thousands of games against different computer
-				strategies. They're listed here in ascending difficulty.
+				strategies. They're listed by complexity. Grandmaster won about 68% of its
+				two-player Standard games against Greedy.
 			</p>
 			{#if strategies.length > 0}
 				<ul class="strategy-list">

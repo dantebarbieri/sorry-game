@@ -78,7 +78,9 @@
 	const namedSeats = $derived(nameBots(seats, playerName));
 	const activeCount = $derived(seats.filter((s) => s.type !== 'Empty').length);
 	const humanCount = $derived(seats.filter((s) => s.type === 'Human').length);
-	const canApply = $derived(activeCount >= 2);
+	const incompatible = $derived((activeCount !== 2 || rules !== 'Standard') &&
+		seats.some(s => s.type === 'Bot' && s.strategy === 'Grandmaster'));
+	const canApply = $derived(activeCount >= 2 && !incompatible);
 
 	function apply() {
 		if (!canApply) return;
@@ -157,14 +159,19 @@
 								<option value="Human">Human</option>
 								<option value="Empty">Not playing</option>
 								{#each availableStrategies as s (s.name)}
-									<option value={'Bot:' + s.name} title={s.summary}>Bot · {s.name}</option>
+									<option value={'Bot:' + s.name} title={s.summary}
+										disabled={s.name === 'Grandmaster' && (rules !== 'Standard' || activeCount + Number(seat.type === 'Empty') !== 2)}>
+										Bot · {s.name}{s.name === 'Grandmaster' ? ' (2 · Standard)' : ''}
+									</option>
 								{/each}
 							</select>
 						</div>
 					</div>
 				{/each}
 			</div>
-			{#if activeCount < 2}
+			{#if incompatible}
+				<p class="error">Grandmaster requires two players and Standard rules.</p>
+			{:else if activeCount < 2}
 				<p class="error">At least two colors must be playing.</p>
 			{:else if humanCount === 0}
 				<p class="hint">No humans configured — you'll be an observer.</p>

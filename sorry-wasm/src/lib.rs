@@ -52,6 +52,7 @@ fn make_strategy(name: &str) -> Result<Box<dyn Strategy>, String> {
         "Teleporter" => Ok(Box::new(TeleporterStrategy)),
         "Sidekick" => Ok(Box::new(SidekickStrategy)),
         "Loser" => Ok(Box::new(LoserStrategy)),
+        "Grandmaster" => Ok(Box::new(sorry_core::GrandmasterStrategy)),
         other => Err(format!("unknown strategy: {other}")),
     }
 }
@@ -66,6 +67,7 @@ fn make_strategy_factory(name: &str) -> Result<Box<dyn Fn() -> Box<dyn Strategy>
         "Teleporter" => Ok(Box::new(|| Box::new(TeleporterStrategy))),
         "Sidekick" => Ok(Box::new(|| Box::new(SidekickStrategy))),
         "Loser" => Ok(Box::new(|| Box::new(LoserStrategy))),
+        "Grandmaster" => Ok(Box::new(|| Box::new(sorry_core::GrandmasterStrategy))),
         other => Err(format!("unknown strategy: {other}")),
     }
 }
@@ -81,6 +83,7 @@ const AVAILABLE_STRATEGIES: &[&str] = &[
     "Teleporter",
     "Sidekick",
     "Loser",
+    "Grandmaster",
 ];
 
 // ─── DTOs ─────────────────────────────────────────────────────────────

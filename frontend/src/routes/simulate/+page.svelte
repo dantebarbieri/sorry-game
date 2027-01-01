@@ -28,6 +28,9 @@
 	let maxTurns = $state<number | null>(500);
 	let keepHistories = $state(true);
 	let strategies = $state<string[]>(['Random', 'Random', 'Random', 'Random']);
+	let lastLineup = $state<string[]>([]);
+	const eligible = $derived(strategies.length === 2 && rules === 'Standard');
+	const incompatible = $derived(!eligible && strategies.includes('Grandmaster'));
 	let replayIndex = $state<number | null>(null);
 
 	onMount(async () => {
@@ -46,6 +49,7 @@
 	onDestroy(() => client.dispose());
 
 	function start() {
+		lastLineup = strategies.slice();
 		const cfg: SimConfig = {
 			num_games: numGames,
 			rules,
@@ -113,12 +117,19 @@
 
 		<fieldset class="seats">
 			<legend>Strategies per seat</legend>
+			<label>Players
+				<select disabled={client.running} value={strategies.length} onchange={(e) => {
+					strategies = Array.from({ length: Number(e.currentTarget.value) }, (_, i) => strategies[i] ?? 'Random');
+				}}>
+					{#each [2, 3, 4] as count (count)}<option value={count}>{count}</option>{/each}
+				</select>
+			</label>
 			{#each strategies as strategy, i (i)}
 				<label>
 					{PLAYER_NAMES[i] ?? `P${i}`}
 					<select value={strategy} onchange={(e) => setStrategy(i, (e.currentTarget as HTMLSelectElement).value)}>
 						{#each availableStrategies as s (s.name)}
-							<option value={s.name} title={s.summary}>{s.name}</option>
+							<option value={s.name} title={s.summary} disabled={s.name === 'Grandmaster' && !eligible}>{s.name}{s.name === 'Grandmaster' ? ' (2 · Standard)' : ''}</option>
 						{/each}
 					</select>
 				</label>
@@ -126,7 +137,8 @@
 		</fieldset>
 
 		<div class="run-controls">
-			<button class="primary" onclick={start} disabled={!client.ready || client.running}>
+			{#if incompatible}<p role="status">Grandmaster requires two players and Standard rules.</p>{/if}
+			<button class="primary" onclick={start} disabled={!client.ready || client.running || incompatible}>
 				{client.running ? 'Running…' : 'Start'}
 			</button>
 			{#if client.running}
@@ -154,7 +166,7 @@
 
 	<section class="stats-section">
 		<h2>Stats</h2>
-		<StatsTable stats={client.stats} strategies={strategies} />
+		<StatsTable stats={client.stats} strategies={lastLineup} />
 	</section>
 
 	<section class="games-section">
@@ -163,7 +175,7 @@
 			selected={replayIndex}
 			onSelect={(i) => (replayIndex = i)}
 			canReplay={client.histories !== null}
-			numPlayers={strategies.length}
+			numPlayers={lastLineup.length}
 		/>
 	</section>
 </div>
