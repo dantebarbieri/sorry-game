@@ -2,6 +2,7 @@
 
 import { replayPath } from '#lib/links.ts';
 import { accounts } from './accounts.svelte.ts';
+import type { PrivateGame } from './review.ts';
 import { DEFAULT_SERVER_URL } from './rest-client.ts';
 import {
 	buildSubmission,
@@ -10,7 +11,8 @@ import {
 	type SignedIn
 } from './local-history.ts';
 
-let saved = $state.raw<{ id: string; url: string } | null>(null);
+let saved = $state.raw<{ id: string; url: string; privateGame: PrivateGame } | null>(null);
+let latestSeat = -1;
 let waiting = $state(false);
 /** An account is connected, or may be about to be. */
 let connecting = $state(false);
@@ -58,8 +60,9 @@ function getQueue(): LocalHistoryQueue | null {
 			now: () => Date.now(),
 			signedIn,
 			accountsOff: () => accounts.off,
-			onSaved: (id, ref) => {
-				if (id === latestId) saved = { id, url: replayPath(ref) };
+			onSaved: (id, ref, account_id) => {
+				if (id === latestId) saved = { id, url: replayPath(ref),
+					privateGame: { ref, seats: [{ seat: latestSeat, account_id }] } };
 			}
 		});
 	} catch {
@@ -90,7 +93,9 @@ export function submitLocalGame(game: FinishedLocalGame) {
 	const q = getQueue();
 	if (!q) return;
 	try {
-		if (!q.enqueue(buildSubmission(game))) return;
+		const submission = buildSubmission(game);
+		if (!submission || !q.enqueue(submission)) return;
+		latestSeat = submission.human_seat;
 		latestId = game.clientGameId;
 		refresh();
 		void q.flush().then(refresh);

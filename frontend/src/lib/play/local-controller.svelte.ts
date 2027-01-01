@@ -16,6 +16,7 @@ interface StateResponse {
 }
 
 export class LocalController implements PlayController {
+	finishedHistory = $state.raw<GameHistory | null>(null);
 	#geometry = $state<BoardGeometry | null>(null);
 	#gameState = $state<GameStateView | null>(null);
 	#lastStep = $state<StepCommand | undefined>(undefined);
@@ -61,6 +62,7 @@ export class LocalController implements PlayController {
 	}
 
 	async newGame(setup: PlaySetup = this.#setup) {
+		this.finishedHistory = null;
 		this.#setup = setup;
 		try {
 			const wasm = await loadWasm();
@@ -133,6 +135,7 @@ export class LocalController implements PlayController {
 		const s = this.#gameState;
 		if (!rec || rec.reported || !s || s.action_needed.type !== 'GameOver' || s.truncated) return;
 		rec.reported = true;
+		this.finishedHistory = history;
 		try {
 			this.#onFinished?.({
 				clientGameId: rec.clientGameId,

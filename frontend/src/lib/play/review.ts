@@ -1,0 +1,35 @@
+import type { PlayRecord } from '#lib/board/actions.ts';
+import type { ReplaySeat } from './replay-bundle.ts';
+
+export interface PrivateGame {
+	ref: string;
+	seats: Pick<ReplaySeat, 'seat' | 'account_id' | 'bot_strategy'>[];
+}
+
+export interface Evaluation {
+	play: PlayRecord;
+	progress: number;
+	setback: number;
+	bonus: number;
+}
+
+export interface Review {
+	draws: number;
+	playable: number;
+	expected: number;
+	choices: { index: number; played: Evaluation; alternative: Evaluation; best: boolean }[];
+	elo: [number, number, number] | null;
+}
+
+export function trend(game: PrivateGame | undefined, account: string | undefined, reports: Review[]) {
+	if (!game || !account || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(game.ref)) return;
+	const seat = game.seats.find(s => s.account_id === account && !s.bot_strategy)?.seat;
+	if (seat === undefined || !Number.isInteger(seat)) return;
+	const report = reports[seat];
+	if (!report?.elo || !report.choices.length) return;
+	const [rating, lower, upper] = report.elo;
+	return {
+		ref: game.ref,
+		body: { seat, version: 'sorry-1', decisions: report.choices.length, rating, lower, upper }
+	};
+}

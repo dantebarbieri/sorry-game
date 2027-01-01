@@ -222,6 +222,20 @@ fn run_single_game(cfg: &SingleGameConfig) -> Result<GameHistory, String> {
 // ─── #[wasm_bindgen] exports ──────────────────────────────────────────
 
 #[wasm_bindgen]
+pub fn review_game(input: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Input {
+        history: GameHistory,
+        sides: Option<Vec<u8>>,
+    }
+    to_json_or_error(|| {
+        let input: Input = serde_json::from_str(input).map_err(|e| e.to_string())?;
+        sorry_core::review::review(&input.history, input.sides)
+            .ok_or_else(|| "Review requires a complete, compatible replay".to_owned())
+    })
+}
+
+#[wasm_bindgen]
 pub fn simulate(config_json: &str) -> String {
     to_json_or_error(|| {
         let cfg: WasmSimConfig =

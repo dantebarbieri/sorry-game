@@ -106,7 +106,7 @@ export interface QueueDeps {
 	/** Whether accounts are known to be off. */
 	accountsOff: () => boolean;
 	/** Called after `stored` / `duplicate` with the replay's ref. */
-	onSaved?: (id: string, localRef: string) => void;
+	onSaved?: (id: string, localRef: string, accountId: string) => void;
 }
 
 export function backoffMs(attempts: number): number {
@@ -283,7 +283,7 @@ export class LocalHistoryQueue {
 					local_ref?: string;
 				} | null;
 				if ((body?.status === 'stored' || body?.status === 'duplicate') && body.local_ref) {
-					this.#deps.onSaved?.(q.id, body.local_ref);
+					this.#deps.onSaved?.(q.id, body.local_ref, who.accountId);
 				}
 			}
 			return;

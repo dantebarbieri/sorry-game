@@ -64,6 +64,7 @@ export function watchableReplay(lobby: RoomLobbyState | null, seat: number | nul
  *  `sorry-core`; compatible with `GameStateView` for the renderer after
  *  `playerViewToGameState`. */
 export interface PlayerView extends GameStateView {
+	review?: import('./review.ts').Review;
 	viewer: number;
 	starting_player: number;
 	/** `hands[p]` is non-null only for `p == viewer`. */

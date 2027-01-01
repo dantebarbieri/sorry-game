@@ -60,6 +60,7 @@
 		{@const bundle = result.bundle}
 		<ReplayDrawer
 			history={bundle.history}
+			privateGame={{ ref, seats: bundle.header.seats }}
 			seatSides={replaySeatSides(bundle.header.seats)}
 			onClose={() => goto(resolve('/play'))}
 		>
