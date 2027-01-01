@@ -22,6 +22,8 @@
 	let failed = $state(false);
 	let seat = $state(0);
 	let report = $derived(personal?.report ?? reports[seat]);
+	let eligible = $derived(report?.choices.filter(c => c.grandmaster) ?? []);
+	let matched = $derived(eligible.filter(c => c.grandmaster?.matched).length);
 	onMount(async () => {
 		if (!history) {
 			seat = personal?.seat ?? 0;
@@ -93,6 +95,11 @@
 				No Elo estimate: {report.choices.length < 12 ? 'at least 12 decisions needed' : 'too few comparable bot games'}.
 			{/if}
 		</p>
+		{#if eligible.length}
+			<p><strong>Grandmaster agreement: {Math.round(100 * matched / eligible.length)}%</strong>
+				({matched} of {eligible.length} decisions). Grandmaster uses only what the player could see.
+				A different move alone doesn’t mean the player made a mistake.</p>
+		{/if}
 		<p><strong>Draw luck:</strong> {report.playable} of {report.draws} draws could move a pawn; {report.expected.toFixed(1)} expected ({signed(Number((report.playable - report.expected).toFixed(1)))}).</p>
 		<details>
 			<summary>How to read the review</summary>
@@ -113,6 +120,11 @@
 							<strong>{choice.best ? 'Top choice' : 'Missed opportunity'}</strong>
 							<p>{choice.best ? `This play ${reason(choice.played, choice.alternative)}` : `The alternative ${reason(choice.alternative, choice.played)}`}.</p>
 							<p>{@render outcome(choice.played)}</p>
+							{#if choice.grandmaster}
+								<p><strong>Grandmaster would play:</strong>
+									{describeAction(choice.grandmaster.play, seat, geometry, seatSides)}
+									({choice.grandmaster.matched ? 'Same move' : 'Different move'})</p>
+							{/if}
 							<p>{choice.best ? 'Lower score' : 'Best score'}: {@render outcome(choice.alternative)}</p>
 						</li>
 					{/each}
