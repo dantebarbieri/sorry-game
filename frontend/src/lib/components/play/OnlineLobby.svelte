@@ -371,6 +371,9 @@
 	const mySeat = $derived(controller.role === 'player' ? controller.viewer : null);
 	// Matchmaking rooms are server-run: seats are reserved and the game starts itself.
 	const queued = $derived(!!lobby?.queue);
+	const eligible = $derived(lobby?.rules === 'Standard' && lobby.players.length === 2);
+	const incompatible = $derived(!eligible && lobby?.players.some(p =>
+		p.player_type.kind === 'Bot' && p.player_type.strategy === 'Grandmaster'));
 </script>
 
 {#snippet signInLink()}
@@ -540,7 +543,8 @@
 					<span class="badge-spec" title="You are spectating">Spectating</span>
 				{/if}
 				{#if isHost && !queued && phase === 'lobby'}
-					<button class="primary" onclick={() => controller.startGame()}>Start game</button>
+					{#if incompatible}<p role="status">Grandmaster requires two players and Standard rules.</p>{/if}
+					<button class="primary" disabled={incompatible} onclick={() => controller.startGame()}>Start game</button>
 				{/if}
 				{#if !isSpectator && !queued && phase === 'lobby' && mySeat !== null}
 					<button onclick={onBecomeSpectator}>Become spectator</button>
@@ -606,7 +610,7 @@
 						>
 							<option value="Empty">Open seat</option>
 							{#each lobby.available_strategies as s (s)}
-								<option value={'Bot:' + s}>Bot · {s}</option>
+								<option value={'Bot:' + s} disabled={s === 'Grandmaster' && !eligible}>Bot · {s}{s === 'Grandmaster' ? ' (2 · Standard)' : ''}</option>
 							{/each}
 						</select>
 					{:else if isHost && !queued && phase === 'lobby' && player.slot !== mySeat}

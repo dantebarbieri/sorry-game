@@ -148,6 +148,8 @@ impl Lobby {
                 let strategy = accounts
                     .bot_strategy(s.account_id)
                     .ok_or_else(|| format!("unknown bot account {}", s.account_id))?;
+                sorry_core::strategies::validate_table(&strategy, seats.len(), "PlayOut")
+                    .map_err(|e| e.to_string())?;
                 slots.push(PlayerSlotType::Bot { strategy });
             } else {
                 slots.push(PlayerSlotType::Human);

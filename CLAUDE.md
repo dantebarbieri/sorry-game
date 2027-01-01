@@ -126,6 +126,8 @@ In Holding Grudges, the default `choose_card` asks the strategy's own `choose_mo
 
 - **Random** *(Trivial)* — picks a legal move uniformly at random. Baseline.
 
+- **Grandmaster** *(Medium)* — Standard, two players only. Scores every resulting board with the frozen RL1 network plus its distance prior, taking the first highest-scoring move. Its head-to-head results are separate from four-player Play Out calibration.
+
 - **Greedy** *(Low)* — always minimizes distance-to-home. Given multiple moves, picks the one that brings the average (or best) pawn closest to its home space. Ties broken by preferring safety-zone spaces.
 
 - **Not Sorry** *(Low)* — maximizes pawns out of Start. Any move that starts a pawn (1, 2, Sorry!) is taken whenever possible; otherwise plays as **Greedy**.

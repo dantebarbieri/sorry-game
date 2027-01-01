@@ -47,6 +47,9 @@ impl Game {
         seed: u64,
     ) -> Result<Self> {
         let num_players = strategies.len();
+        for strategy in &strategies {
+            crate::strategies::validate_table(strategy.name(), num_players, rules.name())?;
+        }
         if num_players < rules.min_players() {
             return Err(SorryError::NotEnoughPlayers {
                 min: rules.min_players(),

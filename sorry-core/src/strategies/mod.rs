@@ -16,3 +16,14 @@ pub use reverse::ReverseStrategy;
 pub use sidekick::SidekickStrategy;
 pub use survivor::SurvivorStrategy;
 pub use teleporter::TeleporterStrategy;
+mod grandmaster;
+pub use grandmaster::GrandmasterStrategy;
+
+pub fn validate_table(name: &str, players: usize, rules: &str) -> crate::Result<()> {
+    if name == "Grandmaster" && (players != 2 || rules != "Standard") {
+        return Err(crate::SorryError::InvalidMove(
+            "Grandmaster requires two players and Standard rules".into(),
+        ));
+    }
+    Ok(())
+}

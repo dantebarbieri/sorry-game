@@ -48,7 +48,7 @@ pub use rng::{strategy_rng, strategy_seed};
 pub use rules::{MAX_HAND_SIZE, Rules, RulesName, SlidePath, StandardRules};
 pub use simulator::{AggregateStats, GameStats, Simulator, SimulatorConfig};
 pub use strategies::{
-    GreedyStrategy, LoserStrategy, NotSorryStrategy, RandomStrategy, ReverseStrategy,
-    SidekickStrategy, SurvivorStrategy, TeleporterStrategy,
+    GrandmasterStrategy, GreedyStrategy, LoserStrategy, NotSorryStrategy, RandomStrategy,
+    ReverseStrategy, SidekickStrategy, SurvivorStrategy, TeleporterStrategy,
 };
 pub use strategy::{Complexity, Strategy, StrategyDescription, StrategyView};

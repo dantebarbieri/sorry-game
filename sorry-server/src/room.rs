@@ -257,6 +257,12 @@ impl Room {
             s if s.starts_with("Bot:") => {
                 let strategy = &s[4..];
                 make_strategy(strategy)?;
+                sorry_core::strategies::validate_table(
+                    strategy,
+                    self.players.len(),
+                    &self.rules_name,
+                )
+                .map_err(|e| e.to_string())?;
                 if matches!(self.players[slot].slot_type, PlayerSlotType::Human) {
                     return Err(
                         "Use KickPlayer to remove a human before assigning a bot".to_string()

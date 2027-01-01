@@ -236,7 +236,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(sorry_server::store::engine_build);
     let rules_version = sorry_core::RULES_REV.to_string();
     let manifest: Manifest = serde_json::from_str(&std::fs::read_to_string(&args.manifest)?)?;
-    let names: Vec<String> = manifest.bots.into_iter().map(|b| b.strategy).collect();
+    let names: Vec<String> = manifest
+        .bots
+        .into_iter()
+        .map(|b| b.strategy)
+        .filter(|s| sorry_core::strategies::validate_table(s, 4, "PlayOut").is_ok())
+        .collect();
     for n in &names {
         make_strategy(n)?;
     }
