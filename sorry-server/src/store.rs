@@ -23,6 +23,8 @@ use game_accounts::store::{Acknowledged, LedgerEntry};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
+use crate::blocking::{blocking, wait_lock};
+
 /// Finished replays kept by an in-memory store before the oldest are pruned.
 const MEMORY_REPLAY_CAP: i64 = 200;
 
@@ -596,7 +598,7 @@ impl Store {
     }
 
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap_or_else(|p| p.into_inner())
+        wait_lock(|| self.conn.try_lock(), || self.conn.lock())
     }
 
     pub fn create_game(
@@ -610,7 +612,7 @@ impl Store {
         if self.is_paused() {
             return Err(paused_error());
         }
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut conn)?;
         tx.execute(
             "INSERT INTO game_rooms
                 (local_ref, room_code, seats, config, rules_rev, engine_build, status, updated_at)
@@ -647,7 +649,7 @@ impl Store {
         if self.is_paused() {
             return Err(paused_error());
         }
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut conn)?;
         let now = now_secs();
         tx.execute(
             "INSERT INTO game_actions (local_ref, idx, actor_seat, action, state_hash, at)
@@ -706,7 +708,7 @@ impl Store {
         ledger: &[LedgerStage],
     ) -> rusqlite::Result<()> {
         let mut conn = self.conn();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut conn)?;
         let now = now_secs();
         tx.execute(
             "UPDATE game_rooms SET status = ?2, updated_at = ?3 WHERE local_ref = ?1",
@@ -771,7 +773,7 @@ impl Store {
         if self.is_paused() {
             return Err(paused_error());
         }
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut conn)?;
         let existing: Option<String> = tx
             .query_row(
                 "SELECT body_sha256 FROM local_submissions WHERE local_ref = ?1",
@@ -866,7 +868,7 @@ impl Store {
         ledger: &[LedgerStage],
     ) -> rusqlite::Result<()> {
         let mut conn = self.conn();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut conn)?;
         tx.execute(
             "UPDATE game_rooms SET status = ?2, updated_at = ?3 WHERE local_ref = ?1",
             params![local_ref, status, now_secs()],
@@ -890,7 +892,7 @@ impl Store {
         if self.is_paused() {
             return Err(paused_error());
         }
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut conn)?;
         tx.execute(
             "UPDATE game_rooms SET config = ?2, seats = ?3, updated_at = ?4 WHERE local_ref = ?1",
             params![
@@ -917,7 +919,7 @@ impl Store {
         if self.is_paused() {
             return Err(paused_error());
         }
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = begin(&mut conn)?;
         for stage in ledger {
             stage_ledger(&tx, local_ref, stage)?;
         }
@@ -1058,6 +1060,12 @@ impl Store {
             )
             .optional()
     }
+}
+
+/// Starts a write. This is where it waits for any other writer of the file, such
+/// as the accounts client; from here on the file is ours, and reads never wait.
+fn begin(conn: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
+    blocking(|| conn.transaction_with_behavior(TransactionBehavior::Immediate))
 }
 
 #[cfg(test)]
