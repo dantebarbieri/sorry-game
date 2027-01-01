@@ -2,8 +2,8 @@
 //! bookkeeping (including the initial deal) stays outside its boundary.
 use crate::strategies::util::distance_to_home;
 use crate::{
-    Action, BoardState, Card, GameHistory, Move, PlayerId, Rules, StandardRules, apply_move,
-    legal_moves,
+    Action, BoardState, Card, GameHistory, GrandmasterStrategy, Move, PlayerId, Rules,
+    StandardRules, Strategy, StrategyView, apply_move, legal_moves, strategies::validate_table,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,33 @@ pub struct Choice {
     pub played: Evaluation,
     pub alternative: Evaluation,
     pub best: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grandmaster: Option<Comparison>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Comparison {
+    pub play: Action,
+    pub matched: bool,
+}
+
+// Only public state before this play. Generate moves in engine order: the
+// frozen policy keeps the first tie, whereas grading reorders alternatives.
+fn recommend(rules: &dyn Rules, view: &StrategyView) -> Option<Action> {
+    let mut board = BoardState::from_positions(view.pawn_positions.clone());
+    let card = view.drawn_card?;
+    let p = view.my_player;
+    let legal = legal_moves(rules, &board, p, card);
+    // The deterministic policy ignores the Strategy trait's RNG argument.
+    let mut rng = rand::rngs::mock::StepRng::new(0, 0);
+    let mv = GrandmasterStrategy.choose_move(view, rules, card, &legal, &mut rng);
+    let (bumps, slides) = apply_move(rules, &mut board, p, &mv);
+    Some(Action::Play {
+        card,
+        mv,
+        bumps,
+        slides,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,6 +150,9 @@ pub fn review(h: &GameHistory, sides: Option<Vec<u8>>) -> Option<Vec<Review>> {
     }
     let mut reports: Vec<_> = (0..n).map(|_| Review::default()).collect();
     let mut unseen = rules.build_deck();
+    let qualified = validate_table(GrandmasterStrategy.name(), n, &h.rules_name).is_ok();
+    let mut discard = Vec::new();
+    let mut last_bump_victim = None;
     let mut index = 0;
     for turn in &h.turns {
         let p = turn.player;
@@ -130,7 +160,10 @@ pub fn review(h: &GameHistory, sides: Option<Vec<u8>>) -> Option<Vec<Review>> {
         let hand = &mut hands[p.0 as usize];
         for action in &turn.actions {
             match action {
-                Action::Reshuffle => unseen = rules.build_deck(),
+                Action::Reshuffle => {
+                    unseen = rules.build_deck();
+                    discard.clear();
+                }
                 Action::Draw { card } => {
                     let mut pool = unseen.clone();
                     for &held in hand.iter() {
@@ -150,7 +183,9 @@ pub fn review(h: &GameHistory, sides: Option<Vec<u8>>) -> Option<Vec<Review>> {
                     report.playable += usize::from(movable(&rules, &board, p, *card));
                     hand.push(*card);
                 }
-                Action::Play { card, mv, .. } => {
+                Action::Play {
+                    card, mv, bumps, ..
+                } => {
                     if hand.len() != rules.hand_size() + 1 {
                         return None;
                     }
@@ -169,15 +204,40 @@ pub fn review(h: &GameHistory, sides: Option<Vec<u8>>) -> Option<Vec<Review>> {
                         .filter(|e| e.score() != played.score())
                         .max_by_key(Evaluation::score);
                     if let Some(alternative) = other {
+                        let grandmaster = if qualified {
+                            let view = StrategyView {
+                                my_player: p,
+                                num_players: n,
+                                hand: vec![],
+                                drawn_card: Some(hand[0]),
+                                pawn_positions: board.all_positions().to_vec(),
+                                discard: discard.clone(),
+                                deck_remaining: unseen.len() - 1,
+                                current_player_turn: p,
+                                last_bump_victim,
+                            };
+                            let play = recommend(&rules, &view)?;
+                            Some(Comparison {
+                                matched: &play == action,
+                                play,
+                            })
+                        } else {
+                            None
+                        };
                         report.choices.push(Choice {
                             index,
                             played,
                             alternative,
                             best,
+                            grandmaster,
                         });
                     }
                     remove(hand, *card)?;
                     remove(&mut unseen, *card)?;
+                    discard.push(*card);
+                    if let Some(last) = bumps.last() {
+                        last_bump_victim = Some(last.player);
+                    }
                     apply_move(&rules, &mut board, p, mv);
                     index += 1;
                 }

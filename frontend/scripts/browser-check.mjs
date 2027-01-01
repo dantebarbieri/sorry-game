@@ -347,6 +347,23 @@ async function checkSite(browser, host) {
 	for (const page of [ann, bo]) await page.getByText('Game over').first().waitFor();
 	const link = bo.getByRole('link', { name: 'Replay link' });
 	await link.waitFor();
+	await button(ann, 'View replay & review').click();
+	const finished = ann.getByRole('region', { name: 'Game review' });
+	await finished.getByText(/Grandmaster agreement/).waitFor();
+	await finished.getByText(/Compare decisions/).click();
+	for (const [index, width] of [1280, 320].entries()) {
+		await ann.setViewportSize({ width, height: 800 });
+		await finished.getByRole('combobox').selectOption({ index });
+		const moves = finished.getByRole('listitem');
+		const total = await moves.count();
+		const matches = await moves.filter({ hasText: 'Same move' }).count();
+		const summary = `Grandmaster agreement: ${Math.round(100 * matches / total)}% (${matches} of ${total} decisions)`;
+		check(total > 0 && await moves.filter({ hasText: /Grandmaster would play: .* played / }).count() === total
+			&& (await finished.innerText()).includes(summary), `finished review: per-seat comparison at ${width}px`);
+		check(await finished.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth),
+			`finished review fits ${width}px`);
+	}
+	await button(ann, 'Close replay').click();
 	await link.click();
 	await bo.waitForURL(/\/sorry\/replay\/[0-9a-f-]{36}$/);
 	const replay = await open();
@@ -355,6 +372,7 @@ async function checkSite(browser, host) {
 	await replay.reload();
 	await button(replay, 'Step forward').click();
 	await replay.getByText(/^1 \/ \d+$/).waitFor();
+	await replay.getByText(/Grandmaster agreement/).waitFor();
 	check(true, 'replay link in a fresh browser, refreshed');
 	const ref = bo.url().split('/').pop();
 	await replay.goto(`${site}/replay?ref=${ref}`);
@@ -383,10 +401,17 @@ async function checkSite(browser, host) {
 		await checkLinks(di, `${path} opened directly`);
 	}
 	await di.goto(`${site}/simulate`);
+	await di.getByLabel('Games', { exact: true }).fill('1');
+	await di.locator('.grid input[type=number]').nth(1).fill('343');
+	await di.locator('.seats select').first().selectOption('2');
+	for (const seat of [1, 2]) await di.locator('.seats select').nth(seat).selectOption('Grandmaster');
 	await di.locator('.run-controls .primary').click();
 	await di.locator('.run-controls .primary:not(:disabled)').waitFor();
 	await di.locator('table').first().waitFor();
 	check(host.requests.some((path) => /\/worker-.*\.js$/.test(path)), 'simulations run in their worker');
+	await di.getByTitle('Replay this game').first().click();
+	await di.getByText(/Grandmaster agreement: 100%/).waitFor();
+	check(true, 'the simulation replay reproduces Grandmaster decisions');
 
 	const kept = await ann.evaluate(async () => ({ keys: Object.keys(localStorage), caches: await caches.keys() }));
 	check(kept.keys.includes('skyjo:kept') && kept.caches.join() === 'skyjo-1', "another game's data is kept", JSON.stringify(kept));
@@ -666,6 +691,7 @@ async function checkShares(browser, { origin, site, requests }, accounts) {
 	await review.getByText(/Compare decisions/).click();
 	await review.getByRole('button', { name: /Before play/ }).first().click();
 	check((await review.innerText()).includes('Progress'), 'shared review compares legal moves');
+	check(!(await review.innerText()).includes('Grandmaster'), 'Holding Grudges skips Grandmaster comparisons');
 	check((await visitor.title()) === 'Shared replay · Sorry!', 'shared page: opens signed out, and plays');
 	const text = await visitor.locator('body').innerText();
 	check(text.includes('Player 2') && !text.includes('Benedict'), 'shared page: other people have no names');
