@@ -17,7 +17,9 @@ import { ApiError, partyInfo, wsUrl } from './rest-client';
 import { isSignedOut, returnToken } from './accounts.svelte';
 import { PausedResender } from './paused-resender';
 import { PartySeatKeeper } from './party-seat';
-import type { Session } from './session';
+import { saveSeat, seatedSession, type Session } from './session';
+
+const ROLE_CHANGED = 'role_changed';
 
 /** `Kicked` reason when a seat is released, not taken away by the host. */
 const KICKED_FOR_ABSENCE = 'Disconnected for too long';
@@ -277,10 +279,27 @@ export class OnlineController implements PlayController {
 				}
 				this.#sendQueuedMove();
 				break;
+			case 'YourSeat':
+				// The server is the only authority on our seat; host status
+				// follows from it, never from the seat we asked for.
+				this.#role = 'player';
+				this.#viewer = msg.player_index;
+				if (this.#seat) {
+					this.#seat.session = seatedSession(this.#seat.session, msg.player_index);
+					saveSeat(this.#seat.session.token, msg.player_index);
+				}
+				break;
 			case 'Paused':
 				this.#resender.paused(msg.retry_after_ms);
 				break;
 			case 'Error':
+				if (msg.code === ROLE_CHANGED && this.#seat) {
+					// A spectator took a seat; the same token now opens it.
+					const session: Session = { ...this.#seat.session, role: 'player' };
+					saveSeat(session.token, session.index);
+					void this.connect(session, this.#seat.party);
+					break;
+				}
 				this.#resender.settled();
 				this.#queuedMove = null;
 				this.#playingCard = false;

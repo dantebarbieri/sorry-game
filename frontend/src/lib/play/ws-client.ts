@@ -111,6 +111,7 @@ export type ServerMessage =
 	| { type: 'PlayerLeft'; player_index: number }
 	| { type: 'PlayerReconnected'; player_index: number }
 	| { type: 'Kicked'; reason: string }
+	| { type: 'YourSeat'; player_index: number }
 	| { type: 'Error'; code: string; message: string }
 	/** Server is quiescing for an update; nothing was committed. Resend
 	 *  the last action after `retry_after_ms`. */

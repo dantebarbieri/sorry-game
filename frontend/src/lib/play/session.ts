@@ -98,3 +98,14 @@ export function savePlayerName(name: string) {
 	if (typeof localStorage === 'undefined') return;
 	localStorage.setItem(PLAYER_NAME_KEY, name.trim());
 }
+
+/** The session after the server says which seat it holds. */
+export function seatedSession(session: Session, index: number): Session {
+	return { ...session, role: 'player', index };
+}
+
+/** Record the server-confirmed seat, so a reload returns to it. */
+export function saveSeat(token: string, index: number) {
+	const stored = loadSession();
+	if (stored && stored.token === token) saveSession(seatedSession(stored, index));
+}

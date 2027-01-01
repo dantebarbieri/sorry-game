@@ -135,6 +135,7 @@ pub async fn handle_player_ws(
             let state = room_guard.lobby_state();
             send_msg(&mut ws_tx, &ServerMessage::RoomState { state }).await;
         }
+        send_msg(&mut ws_tx, &ServerMessage::YourSeat { player_index }).await;
 
         for (i, slot) in room_guard.players.iter().enumerate() {
             if i != player_index && slot.connected {
@@ -217,6 +218,10 @@ pub async fn handle_player_ws(
                                 }
                                 PlayerOutcome::MovedToSlot(new_slot) => {
                                     player_index = new_slot;
+                                    send_msg(
+                                        &mut ws_tx,
+                                        &ServerMessage::YourSeat { player_index },
+                                    ).await;
                                 }
                             }
                         }
