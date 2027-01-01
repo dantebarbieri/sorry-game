@@ -2226,3 +2226,202 @@ async fn replay_links_are_rate_limited() {
         assert_eq!(from("9.9.9.9").await, 404);
     }
 }
+
+// ---------------------------------------------------------------------------
+// One worker thread, as in a small container. The accounts client writes to the
+// same file, in transactions that need that worker between their statements, so
+// no save may keep it while it waits for one of them.
+// ---------------------------------------------------------------------------
+
+/// Well under SQLite's five seconds of patience, and far over what a save takes.
+const PROMPT: Duration = Duration::from_secs(2);
+
+/// Run `save` on the worker while the accounts client is halfway through a
+/// write, which does `meanwhile` before it ends.
+async fn during_a_write<T: Send + 'static>(
+    env: &Env,
+    what: &str,
+    meanwhile: impl FnOnce() + Send + 'static,
+    save: impl Future<Output = T> + Send + 'static,
+) -> T {
+    let (held, holding) = tokio::sync::oneshot::channel();
+    let accounts = env.accounts.client.store().clone();
+    let write = tokio::spawn(async move {
+        let mut tx = accounts.begin().await.unwrap();
+        held.send(()).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        meanwhile();
+        tx.cache_put("one_worker", &1).await.unwrap();
+        tx.commit().await.unwrap();
+    });
+    let save = tokio::spawn(async move {
+        holding.await.unwrap();
+        let start = std::time::Instant::now();
+        (save.await, start.elapsed())
+    });
+    let (saved, took) = save.await.unwrap();
+    write.await.unwrap();
+    assert!(took < PROMPT, "{what} took {took:?}");
+    saved
+}
+
+/// Every stored action is the one the room played, in the same order.
+async fn assert_saved_in_order(room: &SharedRoom) {
+    let g = room.lock().await;
+    let store = g.store.as_ref().unwrap();
+    let saved = store.actions(g.local_ref.as_ref().unwrap()).unwrap();
+    assert_eq!(saved.len(), g.action_log.len());
+    for (i, (row, action)) in saved.iter().zip(&g.action_log).enumerate() {
+        assert_eq!(row.idx, i as u64);
+        assert_eq!(row.action_json, serde_json::to_string(action).unwrap());
+    }
+}
+
+/// Play until a bot is up, or a person.
+async fn until_bot(room: &SharedRoom, bot: bool) {
+    while room.lock().await.is_current_player_bot() != bot {
+        assert!(step(room).await, "game ended first");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn one_worker_starts_a_game_while_accounts_writes() {
+    let env = Env::new().await;
+    let lobby = Arc::new(env.lobby());
+    let l = lobby.clone();
+    let start = async move { table(&l, "Standard", &[("Ann", None)]).await };
+    let room = during_a_write(&env, "a new game", || (), start).await;
+    let local_ref = local_ref_of(&room).await.to_string();
+    let status = lobby.store.status(&local_ref).unwrap();
+    assert_eq!(status.as_deref(), Some("active"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn one_worker_saves_moves_while_accounts_writes() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let room = table(&lobby, "Standard", &[("Ann", None)]).await;
+    for (what, bot) in [("a move", false), ("a bot's move", true)] {
+        until_bot(&room, bot).await;
+        let before = room.lock().await.action_log.len();
+        let r = room.clone();
+        let save = async move { step(&r).await };
+        assert!(during_a_write(&env, what, || (), save).await);
+        assert_eq!(room.lock().await.action_log.len(), before + 1);
+        assert_saved_in_order(&room).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn one_worker_records_a_forfeit_while_accounts_writes() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let (room, _) = start_rated(&env, &lobby).await;
+    to_alices_turn(&room).await;
+    env.accounts.override_penalties_allowed(Some(true));
+    {
+        let mut g = room.lock().await;
+        g.forfeit_grace = Duration::ZERO;
+        g.players[0].connected = false;
+        g.players[0].disconnected_at = Some(std::time::Instant::now());
+    }
+    let r = room.clone();
+    let forfeit = async move { r.lock().await.forfeit_if_due() };
+    let forfeited = during_a_write(&env, "a forfeit", || (), forfeit).await;
+    assert_eq!(forfeited, Ok(Some(0)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn one_worker_closes_an_empty_room_while_accounts_writes() {
+    let env = Env::new().await;
+    let lobby = Arc::new(env.lobby());
+    let room = table(&lobby, "Standard", &[("Ann", None)]).await;
+    let local_ref = local_ref_of(&room).await.to_string();
+    let code = room.lock().await.code.clone();
+    // Opening or closing a room locks part of the list of rooms.
+    let l = lobby.clone();
+    let change_rooms = move || drop(l.rooms.get_mut(&code));
+    let l = lobby.clone();
+    let reap = async move { l.cleanup_stale_rooms(Duration::ZERO, Duration::ZERO) };
+    during_a_write(&env, "closing a room", change_rooms, reap).await;
+    assert!(lobby.rooms.is_empty());
+    let status = lobby.store.status(&local_ref).unwrap();
+    assert_eq!(status.as_deref(), Some("abandoned"));
+}
+
+/// An upload waits on a thread of its own, but holds the connection meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn one_worker_saves_a_move_behind_an_upload_while_accounts_writes() {
+    use sorry_server::local_history::{self, LocalSubmission, StoreOutcome};
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let token = env.fake.issuer.issue(&env.claims("Alice"));
+    let alice = env.accounts.verify(&token).unwrap();
+    let id = Uuid::new_v4();
+    let sub: LocalSubmission = serde_json::from_value(local_game_body(id, 42)).unwrap();
+    let game = local_history::local_ref(alice.id, id);
+    let verified =
+        local_history::verify(&sub, &alice, Some(&env.accounts), game, unix_now()).unwrap();
+    let room = table(&lobby, "Standard", &[("Ann", None)]).await;
+    until_bot(&room, false).await;
+    let (r, store) = (room.clone(), lobby.store.clone());
+    let both = async move {
+        let upload = tokio::task::spawn_blocking(move || {
+            local_history::store(&store, &verified, alice.id, "sha").unwrap()
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(step(&r).await);
+        upload.await.unwrap()
+    };
+    let stored = during_a_write(&env, "a move behind an upload", || (), both).await;
+    assert!(matches!(stored, StoreOutcome::Stored));
+    assert_saved_in_order(&room).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn one_worker_restarts_and_quiesces_while_accounts_writes() {
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let kept = table(&lobby, "Standard", &[("Ann", None)]).await;
+    let lost = table(&lobby, "Standard", &[("Ben", None)]).await;
+    for _ in 0..5 {
+        assert!(step(&kept).await);
+    }
+    let log = kept.lock().await.action_log.clone();
+    // This one can't come back, and that is written down.
+    let db = rusqlite::Connection::open(env.dir.path().join("game.db")).unwrap();
+    db.execute(
+        "UPDATE game_rooms SET config = '{}' WHERE local_ref = ?1",
+        [local_ref_of(&lost).await.to_string()],
+    )
+    .unwrap();
+    drop(lobby);
+
+    let lobby = Arc::new(env.lobby());
+    let l = lobby.clone();
+    let restart = async move { resume::restore_rooms(&l) };
+    let restored = during_a_write(&env, "a restart", || (), restart).await;
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].lock().await.action_log, log);
+
+    let state = Arc::new(AppStateInner::new(env.lobby()));
+    let quiesce = async move { sorry_server::admin::quiesce(&state, Duration::from_secs(5)).await };
+    during_a_write(&env, "a quiesce", || (), quiesce).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn one_worker_voids_a_match_while_accounts_writes() {
+    use sorry_server::store::LedgerStage;
+    let env = Env::new().await;
+    let lobby = env.lobby();
+    let (_, local_ref) = start_rated(&env, &lobby).await;
+    let store = lobby.store.clone();
+    let void = async move {
+        let stage = LedgerStage::Terminal(Terminal::Abandon {
+            reason: game_accounts::protocol::AbandonReason::NoContest,
+        });
+        store.stage_ledger_only(&local_ref.to_string(), &[stage])
+    };
+    let voided = during_a_write(&env, "voiding a match", || (), void).await;
+    voided.unwrap();
+}

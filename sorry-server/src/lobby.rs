@@ -402,9 +402,15 @@ impl Lobby {
         let now = Instant::now();
         let mut to_remove = Vec::new();
 
-        for entry in self.rooms.iter() {
-            let code = entry.key().clone();
-            if let Ok(mut room) = entry.value().try_lock() {
+        // Not while going through the map: closing a game waits for the
+        // database, and anyone opening a room would wait for the map.
+        let rooms: Vec<(String, SharedRoom)> = self
+            .rooms
+            .iter()
+            .map(|e| (e.key().clone(), e.value().clone()))
+            .collect();
+        for (code, shared) in rooms {
+            if let Ok(mut room) = shared.try_lock() {
                 let elapsed = now.duration_since(room.last_activity);
                 let all_disconnected = room.players.iter().all(|p| !p.connected);
                 let should_remove = match room.phase {

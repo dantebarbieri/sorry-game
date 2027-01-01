@@ -5,6 +5,7 @@
 
 pub mod accounts;
 pub mod admin;
+pub mod blocking;
 pub mod compat;
 pub mod history;
 pub mod limits;
