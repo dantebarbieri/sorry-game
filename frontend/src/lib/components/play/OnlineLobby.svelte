@@ -352,14 +352,8 @@
 	}
 
 	function onTakeSlot(slot: number) {
+		// The server answers with YourSeat, which updates the saved session.
 		controller.takeSlot(slot);
-		// For seated players this doesn't change role; the server will
-		// reply with an updated RoomState. Update stored seat index so a
-		// reload targets the correct slot.
-		const stored = loadSession();
-		if (stored && stored.role === 'player') {
-			saveSession({ ...stored, index: slot });
-		}
 	}
 
 	const lobby = $derived(controller.lobby);

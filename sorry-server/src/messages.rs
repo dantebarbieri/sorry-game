@@ -101,6 +101,11 @@ pub enum ServerMessage {
     Paused {
         retry_after_ms: u64,
     },
+    /// Which seat this connection holds. Sent on connect and after a seat
+    /// change, so the client never infers its seat (or host status) itself.
+    YourSeat {
+        player_index: usize,
+    },
     Pong,
 }
 

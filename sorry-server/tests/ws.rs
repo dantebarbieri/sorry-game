@@ -219,3 +219,89 @@ async fn ws_rejects_wrong_token() {
     let res = connect_async(&url).await;
     assert!(res.is_err(), "expected WS handshake to fail with bad token");
 }
+
+#[tokio::test]
+async fn host_keeps_host_after_changing_color_and_reconnecting() {
+    let addr = spawn_server().await;
+    let base = format!("http://{addr}/api");
+    let client = reqwest::Client::new();
+
+    let create: Value = client
+        .post(format!("{base}/rooms"))
+        .json(&json!({ "player_name": "Alice", "num_players": 4 }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let code = create["room_code"].as_str().unwrap().to_string();
+    let token = create["session_token"].as_str().unwrap().to_string();
+    let url = format!("ws://{addr}/api/rooms/{code}/ws?token={token}");
+
+    let (mut ws, _) = connect_async(&url).await.expect("connect");
+    assert_eq!(recv_until(&mut ws, "YourSeat").await["player_index"], 0);
+
+    ws.send(Message::Text(json!({ "type": "TakeSlot", "slot": 2 }).to_string()))
+        .await
+        .unwrap();
+    assert_eq!(recv_until(&mut ws, "YourSeat").await["player_index"], 2);
+    let lobby = recv_until(&mut ws, "RoomState").await;
+    assert_eq!(lobby["state"]["creator"], 2);
+
+    // Host-only actions still work from the new color.
+    ws.send(Message::Text(
+        json!({ "type": "SetTurnTimer", "secs": 45 }).to_string(),
+    ))
+    .await
+    .unwrap();
+    let after = recv_until(&mut ws, "RoomState").await;
+    assert_eq!(after["state"]["turn_timer_secs"], 45);
+    drop(ws);
+
+    // A reload reconnects with the same token and learns its new seat.
+    let (mut ws, _) = connect_async(&url).await.expect("reconnect");
+    let lobby = recv_until(&mut ws, "RoomState").await;
+    assert_eq!(lobby["state"]["creator"], 2);
+    assert_eq!(recv_until(&mut ws, "YourSeat").await["player_index"], 2);
+}
+
+#[tokio::test]
+async fn spectator_taking_a_seat_learns_it_on_reconnect() {
+    let addr = spawn_server().await;
+    let base = format!("http://{addr}/api");
+    let client = reqwest::Client::new();
+
+    let create: Value = client
+        .post(format!("{base}/rooms"))
+        .json(&json!({ "player_name": "Alice", "num_players": 4 }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let code = create["room_code"].as_str().unwrap().to_string();
+    let spec: Value = client
+        .post(format!("{base}/rooms/{code}/spectate"))
+        .json(&json!({ "player_name": "Bob" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = spec["session_token"].as_str().unwrap().to_string();
+    let url = format!("ws://{addr}/api/rooms/{code}/ws?token={token}");
+
+    let (mut ws, _) = connect_async(&url).await.expect("connect");
+    recv_until(&mut ws, "RoomState").await;
+    ws.send(Message::Text(json!({ "type": "TakeSlot", "slot": 3 }).to_string()))
+        .await
+        .unwrap();
+    assert_eq!(recv_until(&mut ws, "Error").await["code"], "role_changed");
+    drop(ws);
+
+    let (mut ws, _) = connect_async(&url).await.expect("reconnect");
+    assert_eq!(recv_until(&mut ws, "YourSeat").await["player_index"], 3);
+}
