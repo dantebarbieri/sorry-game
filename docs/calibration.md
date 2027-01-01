@@ -1,5 +1,26 @@
 # Bot calibration (`sorry:ffa4-playout`)
 
+## Single-game review (`sorry-1`)
+
+The review is separate from rating updates. Regenerate the table with
+`cargo run -j2 --release -p sorry-core --example review_calibration` and replace
+`sorry-core/src/review_calibration.json` with stdout after the run. Update the
+anchor values in the example when the bot ratings below change. Bump the review
+version in `frontend/src/lib/play/review.ts` when changing the model.
+
+The example uses 300 seeds per configuration (10,800 games), sampling distinct
+bots in shuffled order. Rows run from 2 to 4 players, Standard then Play Out,
+hand sizes 0 through 5, using consecutive board sides. Each row groups the share
+of decisions matching the highest immediate score in 20 percentage point bands.
+Cells hold sample count, mean, 10th and 90th percentile of reference ratings.
+Skip truncated games, seats with fewer than 12 scored choices and cells under
+40 samples. The range covers the empirical middle 80% plus 40 points either way
+for anchor uncertainty. It describes similar bots; coverage for people is unknown.
+The anchors use the same four-player pool across variants, so treat estimates
+as a comparison of play styles. Skipped colors share the same player-count row.
+
+## Official pool
+
 The bots are fixed anchors in the rated pool (design §7.6). Their ratings come
 from [`calibration.json`](../calibration.json), which is produced by the
 `sorry-calibrate` CLI on top of the shared `game_ratings::calibrate` code.

@@ -102,6 +102,10 @@ pub struct InteractiveGameState {
 /// card is face-up and public, so `drawn_card` is exposed to every viewer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerView {
+    /// Only the viewer's decisions, after completion, for rooms where no
+    /// replay is available. Never include an opponent's unplayed cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::review::Review>,
     pub viewer: PlayerId,
     pub num_players: usize,
     pub current_player: PlayerId,
@@ -513,6 +517,11 @@ impl InteractiveGame {
             other => other.clone(),
         };
         PlayerView {
+            review: viewer.filter(|_| self.is_over()).and_then(|p| {
+                crate::review::review(&self.history, Some(self.seat_sides()))?
+                    .into_iter()
+                    .nth(p.0 as usize)
+            }),
             viewer: viewer.unwrap_or(PlayerId(u8::MAX)),
             num_players: self.history.num_players,
             current_player: self.current,

@@ -23,6 +23,7 @@ pub mod history;
 pub mod interactive;
 pub mod moves;
 pub mod replay_bundle;
+pub mod review;
 pub mod rng;
 pub mod rules;
 pub mod simulator;

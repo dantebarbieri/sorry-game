@@ -4,6 +4,7 @@
 // the exports in `sorry-wasm/src/lib.rs`.
 
 interface WasmApi {
+	review_game: (input: string) => string;
 	default: (module_or_path?: string | URL | Request) => Promise<unknown>;
 	get_board_geometry: (rules_name: string) => string;
 	get_available_rules: () => string;

@@ -616,6 +616,7 @@ async function checkShares(browser, { origin, site, requests }, accounts) {
 
 	await page.getByRole('link', { name: 'Replay link' }).click();
 	await page.getByRole('dialog', { name: 'Game replay' }).waitFor();
+	await page.getByRole('region', { name: 'Game review' }).getByText(/Draw luck/).waitFor();
 	const ref = page.url().split('/').pop();
 	await page.evaluate(() => {
 		navigator.share = async (data) => {
@@ -649,6 +650,11 @@ async function checkShares(browser, { origin, site, requests }, accounts) {
 	await visitor.getByRole('heading', { level: 1, name: 'A game shared by Robin' }).waitFor();
 	await button(visitor, 'Step forward').click();
 	await visitor.getByText(/^1 \/ \d+$/).waitFor();
+	const review = visitor.getByRole('region', { name: 'Game review' });
+	await review.getByRole('combobox').selectOption({ index: 1 });
+	await review.getByText(/Compare decisions/).click();
+	await review.getByRole('button', { name: /Before play/ }).first().click();
+	check((await review.innerText()).includes('Progress'), 'shared review compares legal moves');
 	check((await visitor.title()) === 'Shared replay · Sorry!', 'shared page: opens signed out, and plays');
 	const text = await visitor.locator('body').innerText();
 	check(text.includes('Player 2') && !text.includes('Benedict'), 'shared page: other people have no names');

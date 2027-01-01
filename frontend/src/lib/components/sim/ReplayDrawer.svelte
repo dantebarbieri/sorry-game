@@ -9,19 +9,22 @@
 	import { loadWasm, parseJsonOrThrow } from '#lib/wasm.ts';
 	import { PLAYER_NAMES } from '#lib/play/types.ts';
 	import ReplayHands from './ReplayHands.svelte';
+	import GameReview from './GameReview.svelte';
+	import type { PrivateGame } from '#lib/play/review.ts';
 	import { useTheme } from '#lib/theme-context.svelte.ts';
 
 	interface Props {
 		history: GameHistory;
 		/** Board color per player, when the game skipped a color. */
 		seatSides?: number[];
+		privateGame?: PrivateGame;
 		/** Who played, shown under the title. */
 		players?: Snippet;
 		/** Closes the drawer. Without it, the replay is part of the page. */
 		onClose?: () => void;
 	}
 
-	const { history, seatSides, players, onClose }: Props = $props();
+	const { history, seatSides, players, onClose, privateGame }: Props = $props();
 
 	const theme = useTheme();
 
@@ -100,9 +103,12 @@
 	}
 
 	function onScrub(e: Event) {
+		jump(Number((e.currentTarget as HTMLInputElement).value));
+	}
+
+	function jump(t: number) {
 		if (!cursor || animating) return;
-		const target = e.currentTarget as HTMLInputElement;
-		const t = Number(target.value);
+		autoPlay = false;
 		const state = cursor.jumpTo(t);
 		viewState = state;
 		lastStep = undefined;
@@ -135,6 +141,9 @@
 		{/if}
 	</header>
 	{@render players?.()}
+	{#if geometry && cursor && !history.truncated && history.winners.length}
+		<GameReview {history} {geometry} {seatSides} {privateGame} {jump} {animating} />
+	{/if}
 
 	<div class="stage">
 		<div class="board-wrap">

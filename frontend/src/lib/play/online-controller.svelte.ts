@@ -67,6 +67,7 @@ export interface PartyOptions {
 export type OnlineRole = 'player' | 'spectator';
 
 export class OnlineController implements PlayController {
+	review = $state.raw<PlayerView['review']>();
 	#ws: RoomWsClient | null = null;
 	#geometry = $state<BoardGeometry | null>(null);
 	#gameState = $state<GameStateView | null>(null);
@@ -269,6 +270,7 @@ export class OnlineController implements PlayController {
 				this.#party?.seated();
 				this.#resender.settled();
 				this.#gameState = playerViewToGameState(msg.state);
+				this.review = msg.state.review;
 				// The server doesn't resend the lobby when a game starts.
 				if (this.#lobby?.phase === 'lobby') {
 					this.#lobby = { ...this.#lobby, phase: 'in_game' };

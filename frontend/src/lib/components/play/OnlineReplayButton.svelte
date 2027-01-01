@@ -5,6 +5,8 @@
 	import { replayPath } from '#lib/links.ts';
 	import { DEFAULT_SERVER_URL, fetchReplayBundle } from '#lib/play/rest-client.ts';
 	import { replaySeatSides } from '#lib/play/replay-bundle.ts';
+	import type { PrivateGame } from '#lib/play/review.ts';
+	let privateGame = $state.raw<PrivateGame>();
 	import { gameToken, isOwnServer } from '#lib/play/accounts.svelte.ts';
 
 	interface Props {
@@ -26,6 +28,7 @@
 			const base = baseUrl ?? DEFAULT_SERVER_URL;
 			const bundle = await fetchReplayBundle(replayRef, base, await gameToken(base));
 			seatSides = replaySeatSides(bundle.header.seats);
+			privateGame = isOwnServer(base) ? { ref: replayRef, seats: bundle.header.seats } : undefined;
 			history = bundle.history;
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
@@ -36,7 +39,7 @@
 </script>
 
 <button onclick={open} disabled={loading} title={error ?? 'Step through the finished game'}>
-	{loading ? 'Loading replay…' : error ? 'Replay unavailable' : 'View replay'}
+	{loading ? 'Loading replay…' : error ? 'Replay unavailable' : 'View replay & review'}
 </button>
 
 <a href={replayPath(replayRef)}>Replay link</a>
@@ -46,5 +49,5 @@
 {/if}
 
 {#if history}
-	<ReplayDrawer {history} {seatSides} onClose={() => (history = null)} />
+	<ReplayDrawer {history} {seatSides} {privateGame} onClose={() => (history = null)} />
 {/if}

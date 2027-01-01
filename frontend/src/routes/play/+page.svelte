@@ -27,6 +27,10 @@
 	import InteractiveBoard from '#lib/components/play/InteractiveBoard.svelte';
 	import OnlineLobby from '#lib/components/play/OnlineLobby.svelte';
 	import OnlineReplayButton from '#lib/components/play/OnlineReplayButton.svelte';
+	import ReplayDrawer from '#lib/components/sim/ReplayDrawer.svelte';
+	import GameReview from '#lib/components/sim/GameReview.svelte';
+	let personalDialog = $state<HTMLDialogElement>();
+	let reviewing = $state(false);
 	import HandCards from '#lib/components/play/HandCards.svelte';
 	import ActiveTurnCard from '#lib/components/play/ActiveTurnCard.svelte';
 
@@ -244,6 +248,16 @@
 		</button>
 		{#if mode === 'online' && online.gameOver && online.replayRef}
 			<OnlineReplayButton replayRef={online.replayRef} baseUrl={online.baseUrl} />
+		{:else if mode === 'online' && online.gameOver && online.review && online.geometry && online.viewer !== null}
+			<button onclick={() => personalDialog?.showModal()}>View review</button>
+			<dialog bind:this={personalDialog} aria-label="Your game review">
+				<form method="dialog"><button>Close</button></form>
+				<GameReview personal={{ seat: online.viewer, report: online.review }}
+					geometry={online.geometry} seatSides={online.gameState?.seat_sides} />
+			</dialog>
+		{/if}
+		{#if mode === 'local' && local.gameOver && local.finishedHistory}
+			<button onclick={() => reviewing = true}>View replay & review</button>
 		{/if}
 		{#if mode === 'local' && local.gameOver && localHistory.saved}
 			<a class="saved-history" href={localHistory.saved.url}>Saved to your history</a>
@@ -355,7 +369,13 @@
 	/>
 {/if}
 
+{#if reviewing && mode === 'local' && local.finishedHistory}
+	<ReplayDrawer history={local.finishedHistory} seatSides={activeSeatSides(local.setup)}
+		privateGame={localHistory.saved?.privateGame} onClose={() => reviewing = false} />
+{/if}
+
 <style>
+	dialog { max-width: min(90vw, 36rem); white-space: normal; }
 	.play {
 		display: flex;
 		flex-direction: column;
