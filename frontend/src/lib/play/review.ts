@@ -17,7 +17,13 @@ export interface Review {
 	draws: number;
 	playable: number;
 	expected: number;
-	choices: { index: number; played: Evaluation; alternative: Evaluation; best: boolean }[];
+	choices: {
+		index: number;
+		played: Evaluation;
+		alternative: Evaluation;
+		best: boolean;
+		grandmaster?: { play: PlayRecord; matched: boolean };
+	}[];
 	elo: [number, number, number] | null;
 }
 
