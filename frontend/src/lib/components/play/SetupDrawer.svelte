@@ -280,7 +280,7 @@
 	}
 	.seat {
 		display: grid;
-		grid-template-columns: auto auto 1fr;
+		grid-template-columns: auto minmax(3.5rem, 1fr) minmax(0, auto);
 		gap: 0.7rem;
 		align-items: center;
 		padding: 0.5rem;
@@ -300,10 +300,11 @@
 	}
 	.seat-name {
 		font-weight: 600;
-		min-width: 3.5rem;
+		min-width: 0;
 	}
 	.bot-name {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.25rem;
 		font-size: 0.85rem;
@@ -315,15 +316,26 @@
 		align-items: center;
 		gap: 0.5rem;
 		justify-self: end;
-		min-width: 10rem;
+		min-width: 0;
+		max-width: 100%;
 	}
 	.seat-controls select {
 		flex: 1;
 		min-width: 0;
+		max-width: 100%;
 	}
-	@media (max-width: 640px) {
+	/* On phones the seat picker takes its own row under the name. */
+	@media (max-width: 480px) {
+		.seat {
+			grid-template-columns: auto minmax(0, 1fr);
+			row-gap: 0.4rem;
+		}
 		.seat-controls {
-			min-width: 9rem;
+			grid-column: 2 / -1;
+			justify-self: stretch;
+		}
+		.seat-controls select {
+			width: 100%;
 		}
 	}
 	footer {
