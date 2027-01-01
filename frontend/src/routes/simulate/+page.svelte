@@ -29,7 +29,7 @@
 	let keepHistories = $state(true);
 	let strategies = $state<string[]>(['Random', 'Random', 'Random', 'Random']);
 	let lastLineup = $state<string[]>([]);
-	const eligible = $derived(strategies.length === 2 && rules === 'Standard');
+	const eligible = $derived(rules === 'Standard');
 	const incompatible = $derived(!eligible && strategies.includes('Grandmaster'));
 	let replayIndex = $state<number | null>(null);
 
@@ -129,7 +129,7 @@
 					{PLAYER_NAMES[i] ?? `P${i}`}
 					<select value={strategy} onchange={(e) => setStrategy(i, (e.currentTarget as HTMLSelectElement).value)}>
 						{#each availableStrategies as s (s.name)}
-							<option value={s.name} title={s.summary} disabled={s.name === 'Grandmaster' && !eligible}>{s.name}{s.name === 'Grandmaster' ? ' (2 · Standard)' : ''}</option>
+							<option value={s.name} title={s.summary} disabled={s.name === 'Grandmaster' && !eligible}>{s.name}{s.name === 'Grandmaster' && !eligible ? ' (Standard, no hand)' : ''}</option>
 						{/each}
 					</select>
 				</label>
@@ -137,7 +137,7 @@
 		</fieldset>
 
 		<div class="run-controls">
-			{#if incompatible}<p role="status">Grandmaster requires two players and Standard rules.</p>{/if}
+			{#if incompatible}<p role="status">For Grandmaster, set Rules to Standard and Hand Size to None.</p>{/if}
 			<button class="primary" onclick={start} disabled={!client.ready || client.running || incompatible}>
 				{client.running ? 'Running…' : 'Start'}
 			</button>

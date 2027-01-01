@@ -1,5 +1,5 @@
-//! Frozen two-player RL1 policy. Score each legal resulting board with
-//! the original distance prior plus the learned residual. Keep the first tie.
+//! Standard Grandmaster scores each legal resulting board. Two seats use the
+//! RL1 network and its prior; larger tables have separately trained weights.
 use crate::{
     BoardState, Card, Complexity, Move, PlayerId, Rules, Space, Strategy, StrategyDescription,
     StrategyView, apply_move,
@@ -71,12 +71,105 @@ fn features(board: &BoardState, me: PlayerId, rules: &dyn Rules) -> Input {
     x
 }
 
+// Start, Home, safety, start exit, within 12, opponent mean, leader, home count squared.
+// Checkpoint SHA-256: 6c0bb2973b49978d0fb2095dd14c2d3277279d76ed35f3fb70292d55172f91b2
+const TABLE_3: [f64; 8] = [
+    0.013496274430009475,
+    -0.0026078107135323603,
+    0.9960959325508025,
+    0.5424271177400122,
+    0.11641208606747075,
+    -0.6738596692239893,
+    0.8777584715229053,
+    0.2542306853384001,
+];
+// Checkpoint SHA-256: 7597be69600858751b9fc6d89e7c5a3e77a7e94b1272b004a5f93d1745323f17
+const TABLE_4: [f64; 8] = [
+    0.9125153871447051,
+    -0.2497237223084435,
+    0.5082600410297083,
+    0.8974465312277969,
+    -0.2697597721093898,
+    0.46324376712364906,
+    0.3311191058122075,
+    0.17498762546050983,
+];
+
+fn distance_to_home(mut pos: crate::SpaceId, player: PlayerId, rules: &dyn Rules) -> usize {
+    let mut distance = 0;
+    while pos != rules.home(player) {
+        pos = rules.forward_neighbor(pos, player).expect("path to home");
+        distance += 1;
+        assert!(distance <= rules.spaces().len());
+    }
+    distance
+}
+
+fn multiplayer(v: &StrategyView, rules: &dyn Rules, legal: &[Move], w: &[f64; 8]) -> Move {
+    let me = v.my_player;
+    let value = |board: &BoardState, p: PlayerId| -> f64 {
+        board
+            .pawns_of(p)
+            .iter()
+            .map(|&pos| {
+                if pos == rules.start_area(p) {
+                    return -10. - 10. * w[0];
+                }
+                if pos == rules.home(p) {
+                    return 82. + 10. * w[1];
+                }
+                let distance = distance_to_home(pos, p, rules);
+                let mut score = 65. - distance as f64;
+                if matches!(rules.classify(pos), Some(Space::Safety(..))) {
+                    score += 5. * w[2];
+                }
+                if pos == rules.start_exit(p) {
+                    score += 12. * w[3];
+                }
+                if distance <= 12 {
+                    score += 5. * w[4];
+                }
+                score
+            })
+            .sum()
+    };
+    let mut best = (f64::NEG_INFINITY, 0);
+    for (i, mv) in legal.iter().enumerate() {
+        let mut board = BoardState::from_positions(v.pawn_positions.clone());
+        apply_move(rules, &mut board, me, mv);
+        let mut sum = 0.;
+        let mut leader = f64::NEG_INFINITY;
+        for p in (0..v.num_players as u8).map(PlayerId).filter(|&p| p != me) {
+            let rating = value(&board, p);
+            sum += rating;
+            leader = leader.max(rating);
+        }
+        let home = board
+            .pawns_of(me)
+            .iter()
+            .filter(|&&pos| pos == rules.home(me))
+            .count();
+        let score = value(&board, me)
+            - (1. + w[5]) * sum / (v.num_players - 1) as f64
+            - (0.25 + 0.5 * w[6]) * leader
+            + 3. * w[7] * (home * home) as f64;
+        if score > best.0 {
+            best = (score, i);
+        }
+    }
+    legal[best.1].clone()
+}
+
 impl Strategy for GrandmasterStrategy {
     fn name(&self) -> &str {
         "Grandmaster"
     }
     fn describe(&self) -> StrategyDescription {
-        StrategyDescription{name:self.name().into(),summary:"Weighs progress toward Home against chances to bump or be bumped. Two players, Standard rules only.".into(),complexity:Complexity::Medium}
+        StrategyDescription {
+            name:self.name().into(),
+            summary:"Uses a model trained for this table size to weigh progress toward Home and threats from opponents. Standard rules, no hand.".into(),
+            complexity:Complexity::Medium,
+        }
     }
     fn choose_move(
         &self,
@@ -88,6 +181,12 @@ impl Strategy for GrandmasterStrategy {
     ) -> Move {
         if legal.len() == 1 {
             return legal[0].clone();
+        }
+        match v.num_players {
+            3 => return multiplayer(v, rules, legal, &TABLE_3),
+            4 => return multiplayer(v, rules, legal, &TABLE_4),
+            2 => {}
+            _ => unreachable!("unsupported table size"),
         }
         static POLICY: OnceLock<(Prior, Model)> = OnceLock::new();
         let (prior, model) = POLICY.get_or_init(|| {
@@ -114,13 +213,7 @@ impl Strategy for GrandmasterStrategy {
                     if pos == rules.home(p) {
                         return 75. + 10. * w[1];
                     }
-                    let mut at = pos;
-                    let mut steps = 0;
-                    while at != rules.home(p) {
-                        at = rules.forward_neighbor(at, p).expect("path to home");
-                        steps += 1;
-                        assert!(steps <= rules.spaces().len());
-                    }
+                    let steps = distance_to_home(pos, p, rules);
                     let safe = matches!(rules.classify(pos), Some(Space::Safety(..)));
                     65. - steps as f64 + if safe { 5. + 5. * w[2] } else { 0. }
                 })
