@@ -25,6 +25,13 @@ on the acting player's view before the play. Agreement counts exact move matches
 per seat, including the policy's first choice in a tie. A disagreement alone
 doesn't establish a mistake. The comparison stays out of private trend uploads.
 
+Grades use the gap to the best other legal play, including equal scores even
+when the detailed comparison shows the next distinct score. Gaps under two
+progress points are Close. A lead earns Best or, from 12, Great. Brilliant
+requires that same lead despite giving up personal progress to set opponents
+back, with equal bonuses. A shortfall earns Inaccuracy, Mistake from eight or
+Blunder from 25. These labels leave calibration and agreement unchanged.
+
 ## Official pool
 
 The bots are fixed anchors in the rated pool (design §7.6). Their ratings come
