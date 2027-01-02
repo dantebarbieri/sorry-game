@@ -1,23 +1,59 @@
 # Bot calibration (`sorry:ffa4-playout`)
 
-## Single-game review (`sorry-1`)
+## Single-game review (`sorry-2`)
 
-The review is separate from rating updates. Regenerate the table with
-`cargo run -j2 --release -p sorry-core --example review_calibration` and replace
-`sorry-core/src/review_calibration.json` with stdout after the run. Update the
-anchor values in the example when the bot ratings below change. Bump the review
-version in `frontend/src/lib/play/review.ts` when changing the model.
+Review has its own calibration. It compares decisions with 11 strategies under
+the same player count, finish rule and hand size. Rows run from 2 to 4 players,
+Standard then Play Out, hand sizes 0 through 5. Simulations use consecutive
+board sides; skipped colors share the same row. The reference scale remains
+four-player Play Out without a hand. Some hand variants give the weakest bot
+too few wins to estimate its strength reliably in that variant.
 
-The example uses 300 seeds per configuration (10,800 games), sampling distinct
-bots in shuffled order. Rows run from 2 to 4 players, Standard then Play Out,
-hand sizes 0 through 5, using consecutive board sides. Each row groups the share
-of decisions matching the highest immediate score in 20 percentage point bands.
-Cells hold sample count, mean, 10th and 90th percentile of reference ratings.
-Skip truncated games, seats with fewer than 12 scored choices and cells under
-40 samples. The range covers the empirical middle 80% plus 40 points either way
-for anchor uncertainty. It describes similar bots; coverage for people is unknown.
-The anchors use the same four-player pool across variants, so treat estimates
-as a comparison of play styles. Skipped colors share the same player-count row.
+Eight published ratings anchor the scale. The other references mix Greedy
+with Random at 10%, 30% and 60% per decision. In 12,000 separate Play Out
+games, two thirds fit pairwise placement strengths anchored at Greedy and the
+rest measure three extra strategies against fixed opponents. Grandmaster only
+plays Standard without a hand. Measure it separately in 12,000 games per size
+using winner comparisons only. Its rating is for evaluation only, outside the
+reference pool. The result cannot extrapolate past the strongest reference.
+
+`Review::features` counts top plays and measures missed score at two caps,
+distance to Home given up, setbacks, bonus turns and how often each kind of
+trade occurred. Use log-transformed means across voluntary decisions. All
+inputs come from the legal options before each play. A tied best play has zero
+loss. Neither the actual finish nor later draws are inputs. Skip truncated
+games and seats with fewer than 12 decisions.
+
+Fit 174,873 eligible seat reviews, pooling 55% of within-strategy variance.
+Temper the likelihood because some features overlap. Round the weighted mean
+to whole points. Another 93,361 eligible seats set a distance cutoff at the
+99.5th percentile and a range from the 97.5th percentile of supported absolute
+errors, at least 100 each way. Update the anchors when published ratings change
+and bump the analyzer in the engine and private trend code with the model.
+
+On 124,884 jointly scored seats from fresh games, mean absolute error fell
+from 51.3 to 30.7 Elo. Three mixtures excluded from fitting improved from
+47.7 to 44.9 as a group. Teleporter, Sidekick and their mixture regressed by
+8.1, 9.1 and 9.2 points. Grandmaster remained underestimated by 136.9 points
+on average. Ranges covered 97.6% of bot strengths overall and only 70.5% for
+Grandmaster. Human accuracy is unknown. Of 135,950 within-game pairs, equal
+estimates fell from 32,949 to 838. The estimator treats identical evidence
+equally and never uses the other seat's estimate to break ties.
+
+Regenerate the model and compare native estimates with NumPy from the root:
+
+```sh
+out=$(mktemp -d)
+cargo build --locked --release -p sorry-core --example review_samples
+sample=target/release/examples/review_samples
+"$sample" ratings > "$out/ratings.csv"
+"$sample" train > "$out/train.csv"
+"$sample" intervals > "$out/intervals.csv"
+uv run --no-project --with numpy==2.6.0 python scripts/review-fit.py "$out"
+cargo build --locked --release -p sorry-core --example review_samples
+"$sample" test > "$out/test.csv"
+uv run --no-project --with numpy==2.6.0 python scripts/review-fit.py "$out" --validate
+```
 
 Grandmaster agreement is independent of calibration. For each scored decision
 at a table supported by the engine, the review runs the current frozen policy

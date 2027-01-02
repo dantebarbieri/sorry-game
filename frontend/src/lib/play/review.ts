@@ -18,6 +18,7 @@ export type Grade = keyof typeof marks;
 export const grades = Object.keys(marks) as Grade[];
 
 export interface Review {
+	analyzer?: string;
 	draws: number;
 	playable: number;
 	expected: number;
@@ -37,10 +38,10 @@ export function trend(game: PrivateGame | undefined, account: string | undefined
 	const seat = game.seats.find(s => s.account_id === account && !s.bot_strategy)?.seat;
 	if (seat === undefined || !Number.isInteger(seat)) return;
 	const report = reports[seat];
-	if (!report?.elo || !report.choices.length) return;
+	if (!report?.elo || report.analyzer !== 'sorry-2' || !report.choices.length) return;
 	const [rating, lower, upper] = report.elo;
 	return {
 		ref: game.ref,
-		body: { seat, version: 'sorry-1', decisions: report.choices.length, rating, lower, upper }
+		body: { seat, version: report.analyzer, decisions: report.choices.length, rating, lower, upper }
 	};
 }
