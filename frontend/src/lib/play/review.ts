@@ -13,11 +13,16 @@ export interface Evaluation {
 	bonus: number;
 }
 
+export const marks = { Brilliant: '◆', Great: '★', Best: '✓', Close: '≈', Inaccuracy: '?!', Mistake: '?', Blunder: '??' };
+export type Grade = keyof typeof marks;
+export const grades = Object.keys(marks) as Grade[];
+
 export interface Review {
 	draws: number;
 	playable: number;
 	expected: number;
 	choices: {
+		grade?: Grade | null;
 		index: number;
 		played: Evaluation;
 		alternative: Evaluation;

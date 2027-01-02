@@ -142,7 +142,7 @@
 	</header>
 	{@render players?.()}
 	{#if geometry && cursor && !history.truncated && history.winners.length}
-		<GameReview {history} {geometry} {seatSides} {privateGame} {jump} {animating} />
+		<GameReview {history} {geometry} {seatSides} {privateGame} {jump} {animating} position={index} />
 	{/if}
 
 	<div class="stage">

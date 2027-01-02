@@ -19,11 +19,50 @@ pub struct Review {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Choice {
     pub index: usize,
+    #[serde(default)]
+    pub grade: Option<Grade>,
     pub played: Evaluation,
     pub alternative: Evaluation,
     pub best: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grandmaster: Option<Comparison>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Grade {
+    Brilliant,
+    Great,
+    Best,
+    Close,
+    Inaccuracy,
+    Mistake,
+    Blunder,
+}
+
+// The existing score is in quarter points. A tied top score can have a much
+// weaker displayed alternative because the comparison skips equivalent plays.
+fn grade(gap: i32, traded_progress: bool) -> Grade {
+    match gap {
+        -7..=7 => Grade::Close,
+        48.. if traded_progress => Grade::Brilliant,
+        48.. => Grade::Great,
+        8..=47 => Grade::Best,
+        ..=-100 => Grade::Blunder,
+        -99..=-32 => Grade::Mistake,
+        _ => Grade::Inaccuracy,
+    }
+}
+
+#[test]
+fn grades_use_quarter_points_and_keep_ties_close() {
+    assert_eq!(grade(0, true), Grade::Close);
+    assert_eq!(grade(-7, false), Grade::Close);
+    assert_eq!(grade(-8, false), Grade::Inaccuracy);
+    assert_eq!(grade(-32, false), Grade::Mistake);
+    assert_eq!(grade(-100, false), Grade::Blunder);
+    assert_eq!(grade(47, true), Grade::Best);
+    assert_eq!(grade(48, false), Grade::Great);
+    assert_eq!(grade(48, true), Grade::Brilliant);
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -226,6 +265,12 @@ pub fn review(h: &GameHistory, sides: Option<Vec<u8>>) -> Option<Vec<Review>> {
                         };
                         report.choices.push(Choice {
                             index,
+                            grade: Some(grade(
+                                played.score() - high,
+                                played.progress < alternative.progress
+                                    && played.setback > alternative.setback
+                                    && played.bonus == alternative.bonus,
+                            )),
                             played,
                             alternative,
                             best,
