@@ -190,7 +190,7 @@
 <style>
 	section { font-size: .9rem; line-height: 1.45; overflow-wrap: anywhere; flex: none; }
 	label { font-weight: bold; }
-	select, button { padding: .4rem; margin-inline: .25rem; min-height: 44px; }
+	select, button { padding: .4rem; margin-inline: .25rem; min-height: 44px; min-width: 44px; }
 	p { margin: .25rem 0; }
 	summary { cursor: pointer; padding: .3rem 0; }
 	ol { margin: 0; padding: 0; list-style: none; max-height: 15rem; overflow-y: auto; }
