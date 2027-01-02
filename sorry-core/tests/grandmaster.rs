@@ -22,7 +22,7 @@ fn reproduces_frozen_rl1_on_each_seat_layout() {
 }
 #[test]
 fn reproduces_multiplayer_qualification_games() {
-    for (n, expected) in [(3, (3746616298, 23967)), (4, (1397537897, 38708))] {
+    for (n, expected) in [(3, (3746616298, 23967)), (4, (3109031588, 28233))] {
         let mut digest = 2166136261u32;
         let mut count = 0;
         for seed in 0..128 {

@@ -31,7 +31,7 @@ to whole points. Another 93,361 eligible seats set a distance cutoff at the
 errors, at least 100 each way. Update the anchors when published ratings change
 and bump the analyzer in the engine and private trend code with the model.
 
-On 124,884 jointly scored seats from fresh games, mean absolute error fell
+At the `sorry-2` release (`8c4c163`), on 124,884 jointly scored seats from fresh games, mean absolute error fell
 from 51.3 to 30.7 Elo. Three mixtures excluded from fitting improved from
 47.7 to 44.9 as a group. Teleporter, Sidekick and their mixture regressed by
 8.1, 9.1 and 9.2 points. Grandmaster remained underestimated by 136.9 points
@@ -67,6 +67,26 @@ progress points are Close. A lead earns Best or, from 12, Great. Brilliant
 requires that same lead despite giving up personal progress to set opponents
 back, with equal bonuses. A shortfall earns Inaccuracy, Mistake from eight or
 Blunder from 25. These labels leave calibration and agreement unchanged.
+
+## Four-player Grandmaster, version 3
+
+Only the four-player Standard policy without a hand changed. The previous
+two- and three-player action traces are unchanged. In each comparison below,
+10,080 fresh pairs exchange seats with the same deal and opponents. The two
+win shares are for players in a four-player game and need not sum to 100%.
+
+| Rival | First seed | New policy | Rival |
+|---|---:|---:|---:|
+| Previous four-player Grandmaster | 91,000,000 | 34.26% | 28.15% |
+| Greedy | 91,100,000 | 37.36% | 23.55% |
+| Not Sorry | 91,200,000 | 36.53% | 23.55% |
+
+The paired 95% interval for the win-share improvement over the previous
+policy was 5.09 to 7.11 percentage points. The other seats rotated between Not Sorry
+and Teleporter in the first two comparisons, Greedy and Teleporter in the
+last. These tests cover those lineups only. Grandmaster remains outside the
+Play Out rating pool and the single-game fit. The comparison in a new review
+uses the current policy, even for an older game.
 
 ## Official pool
 

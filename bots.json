@@ -1,7 +1,7 @@
 {
   "game": "sorry",
   "bots": [
-    {"strategy": "Grandmaster", "version": "2", "name": "Grandmaster-SR", "description": "Weighs progress and threats with a model trained for each Standard table size."},
+    {"strategy": "Grandmaster", "version": "3", "name": "Grandmaster-SR", "description": "Weighs progress and threats with a model trained for each Standard table size."},
     {"strategy": "Random", "version": "1", "name": "RandomBot", "description": "Picks a legal move uniformly at random.", "ratings": {"sorry:ffa4-playout": {"mu": 16.166, "sigma": 0.5, "display": 1147, "rd": 20}}},
     {"strategy": "Greedy", "version": "1", "name": "GreedyBot", "description": "Always moves closest to Home.", "ratings": {"sorry:ffa4-playout": {"mu": 25.0, "sigma": 0.5, "display": 1500, "rd": 20}}},
     {"strategy": "Not Sorry", "version": "1", "name": "NotSorryBot", "description": "Gets pawns out of Start first, then plays greedily.", "ratings": {"sorry:ffa4-playout": {"mu": 24.9684, "sigma": 0.5, "display": 1499, "rd": 20}}},
