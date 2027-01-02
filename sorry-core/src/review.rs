@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Review {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analyzer: Option<String>,
     pub draws: usize,
     pub playable: usize,
     pub expected: f64,
@@ -297,25 +299,12 @@ pub fn review(h: &GameHistory, sides: Option<Vec<u8>>) -> Option<Vec<Review>> {
     let variant = crate::RulesName::parse(&h.rules_name)?;
     let row = (n - 2) * 12 + usize::from(variant.play_out) * 6 + variant.hand_size;
     for report in &mut reports {
-        report.elo = estimate(report, row);
+        report.analyzer = Some("sorry-2".into());
+        report.elo = report
+            .features()
+            .and_then(|x| performance::estimate(row, x));
     }
     Some(reports)
 }
 
-// Matched bot-game distribution, by player count, rules, then top-choice
-// fraction in 20 percentage point bands. Widen the empirical middle 80%
-// by two anchor RDs on each side. This is descriptive, not a skill CI.
-fn estimate(report: &Review, row: usize) -> Option<[i32; 3]> {
-    type Table = Vec<[Option<[i32; 4]>; 5]>;
-    static TABLE: std::sync::OnceLock<Table> = std::sync::OnceLock::new();
-    let total = report.choices.len();
-    if total < 12 {
-        return None;
-    }
-    let hits = report.choices.iter().filter(|c| c.best).count();
-    let table = TABLE.get_or_init(|| {
-        serde_json::from_str(include_str!("review_calibration.json")).expect("review calibration")
-    });
-    let [_, mean, low, high] = table[row][(5 * hits / total).min(4)]?;
-    Some([mean, low.min(mean) - 40, high.max(mean) + 40])
-}
+mod performance;

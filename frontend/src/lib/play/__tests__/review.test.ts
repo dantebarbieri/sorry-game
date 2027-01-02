@@ -6,13 +6,13 @@ const game = {
 	seats: [{ seat: 1, account_id: 'me' }, { seat: 0, account_id: 'bot', bot_strategy: 'Greedy' }]
 };
 const report: Review = {
-	draws: 40, playable: 19, expected: 20, choices: Array(14), elo: [1400, 1200, 1500]
+	analyzer: 'sorry-2', draws: 40, playable: 19, expected: 20, choices: Array(14), elo: [1400, 1200, 1500]
 };
 
 it('sends only the signed-in human seat summary for a private history UUID', () => {
 	expect(trend(game, 'me', [report, report])).toEqual({
 		ref: game.ref,
-		body: { seat: 1, version: 'sorry-1', decisions: 14, rating: 1400, lower: 1200, upper: 1500 }
+		body: { seat: 1, version: 'sorry-2', decisions: 14, rating: 1400, lower: 1200, upper: 1500 }
 	});
 });
 
@@ -21,4 +21,5 @@ it('skips shared, foreign, anonymous, bot and insufficient reviews', () => {
 	expect(trend(undefined, 'me', [report, report])).toBeUndefined();
 	expect(trend({ ...game, ref: 'oops' }, 'me', [report, report])).toBeUndefined();
 	expect(trend(game, 'me', [report, { ...report, elo: null }])).toBeUndefined();
+	expect(trend(game, 'me', [report, { ...report, analyzer: 'sorry-1' }])).toBeUndefined();
 });

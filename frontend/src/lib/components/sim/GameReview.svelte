@@ -135,7 +135,10 @@
 			<p>Gaps under two points and tied top plays are Close. A lead earns Best, or Great from 12 points. Brilliant also requires giving up personal progress to set opponents back with the same bonus. Shortfalls earn Inaccuracy, Mistake from eight or Blunder from 25. Comparisons show the next distinct score even when another play tied.</p>
 			{#if eligible.length}<p>Grandmaster uses only what the player could see. Agreement is separate from the grade.</p>{/if}
 			<p>Each legal play from the acting hand is scored after slides and bumps. Progress counts forward distance saved to Home (Start counts as 100), plus ¼ of opponents’ lost progress, 8 for another turn or 500 for finishing. Forced plays and choices with equal scores throughout are skipped. This one-play comparison can miss longer plans and the value of saved cards.</p>
-			<p>Luck compares draws with unseen cards before each draw, pooling unknown hands with the deck. It measures mobility only. Elo averages bots with similar top scores under these rules, using four-player Play Out ratings as a common scale. The range uses the middle 80% of bot ratings widened by 40 points each way. It cannot measure skill beyond those bots. Official ratings are unchanged.</p>
+			<p>Luck compares draws with unseen cards before each draw, pooling unknown hands with the deck. It measures mobility only. Official ratings are unchanged.</p>
+			{#if report.analyzer === 'sorry-2'}
+				<p>Elo compares your choices with 11 bot strategies at this table size, hand size and finish rule. It considers the size of missed opportunities, progress, setbacks and bonuses. Four-player Play Out ratings give a common scale. The range comes from bot games. Small differences mean little, and very strong play can exceed the scale.</p>
+			{/if}
 		</details>
 		{#if report.choices.length}
 			{#if report.choices[0].grade}
