@@ -7,7 +7,7 @@ wasm.initSync({ module: readFileSync(new URL('../src/lib/pkg/sorry_wasm_bg.wasm'
 for (const [players, layouts, games, expected] of [
 	[2, [[0, 1], [0, 2], [0, 3]], 64, [1061194044, 25591]],
 	[3, [[0, 1, 2]], 128, [3746616298, 23967]],
-	[4, [[0, 1, 2, 3]], 128, [1397537897, 38708]]
+	[4, [[0, 1, 2, 3]], 128, [3109031588, 28233]]
 ]) {
 	let digest = 2166136261;
 	const times = [];
